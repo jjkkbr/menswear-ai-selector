@@ -1,0 +1,58 @@
+{
+  "manifest_version": 3,
+  "name": "男装 AI 选品助手",
+  "version": "0.3.0",
+  "description": "淘宝/天猫搜索页、店铺页与详情页批量收品，及 1688 货源一键关联至男装 AI 选品中枢",
+  "permissions": [
+    "storage",
+    "tabs",
+    "activeTab",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:3100/*",
+    "http://localhost:3100/*",
+    "https://*.taobao.com/*",
+    "https://*.tmall.com/*",
+    "https://*.1688.com/*",
+    "https://*.tmall.hk/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "男装 AI 选品助手"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.taobao.com/*",
+        "https://*.tmall.com/*",
+        "https://*.1688.com/*",
+        "https://*.tmall.hk/*"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "js": [
+        "config.js",
+        "adapters/taobao.js",
+        "adapters/1688.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://127.0.0.1:5173/*",
+        "http://localhost:5173/*"
+      ],
+      "js": [
+        "workbench-bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "menswear-ai-selector",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": {"node": ">=24.0.0 <25"},
+  "scripts": {
+    "dev:server": "npm run dev -w @menswear/server",
+    "dev:web": "npm run dev -w @menswear/web --if-present",
+    "build": "npm run build -w @menswear/shared && npm run build -w @menswear/server && npm run build -w @menswear/web --if-present",
+    "typecheck": "npm run build -w @menswear/shared && npm run typecheck --workspaces --if-present",
+    "test": "vitest run"
+  },
+  "devDependencies": {"typescript":"~5.9.3","tsx":"^4.20.0","vitest":"^3.2.4","@types/node":"^24.0.0"}
+}

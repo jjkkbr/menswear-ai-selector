@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+.env
+.env.*
+!.env.example
+*API_KEY*.txt
+.npm-cache/
+coverage/
+prompt.txt

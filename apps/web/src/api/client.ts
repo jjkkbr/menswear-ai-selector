@@ -29,6 +29,8 @@ export const api={
  detail:(id:string)=>request<ItemDetail>(`/api/items/${encodeURIComponent(id)}`),
  patchItem:(id:string,body:ItemPatch)=>request<SelectionItem>(`/api/items/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(body),headers:{'content-type':'application/json'}}),
  deleteItem:(id:string)=>request<void>(`/api/items/${encodeURIComponent(id)}`,{method:'DELETE'}),
+ batchEvaluate:(itemIds:string[],depth:'FLASH'|'PRO'='FLASH')=>request<{succeeded:number;failed:number;results:Array<{id:string;ok:boolean;tier?:string;score?:number;error?:string}>}>('/api/items/batch/evaluate',json({itemIds,depth})),
+ batchDecide:(itemIds:string[],body:{action:'APPROVED'|'WATCHLIST'|'REJECTED';reasonTags:string[];note?:string})=>request<{updatedCount:number;missingIds:string[]}>('/api/items/batch/decision',json({itemIds,...body})),
  evaluate:(id:string,depth:'FLASH'|'PRO')=>request<{item:SelectionItem;report:AiReport|null}>(`/api/items/${encodeURIComponent(id)}/evaluate`,json({depth})),
  decide:(id:string,body:{action:'APPROVED'|'WATCHLIST'|'REJECTED';reasonTags:string[];note?:string})=>request<SelectionItem>(`/api/items/${encodeURIComponent(id)}/decision`,json(body)),
  addSource:(id:string,body:{platform:'taobao'|'pdd'|'douyin'|'1688';url:string;title?:string;priceYuan?:number|null;shopName?:string;note?:string})=>request<ItemDetail['sources'][number]>(`/api/items/${encodeURIComponent(id)}/sources`,json(body)),

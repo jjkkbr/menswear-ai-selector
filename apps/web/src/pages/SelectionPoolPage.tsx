@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, exportItemsUrl } from '../api/client';
 import type { ItemQuery, SelectionItem } from '../api/client';
+import { build1688SearchUrl } from '../utils/sourcingLinks';
 import AddItemModal from '../components/AddItemModal';
 import ItemDetailDrawer from '../components/ItemDetailDrawer';
 import RejectReasonModal from '../components/RejectReasonModal';
@@ -52,6 +53,10 @@ export default function SelectionPoolPage({
   const [selected, setSelected] = useState<string | null>(null);
   const [view, setView] = useState<'cards' | 'table'>('cards');
   const [rejectId, setRejectId] = useState<string | null>(null);
+  const [selectedIds,setSelectedIds]=useState<string[]>([]);
+  const [batchBusy,setBatchBusy]=useState(false);
+  const [batchMessage,setBatchMessage]=useState('');
+  const [batchRejectOpen,setBatchRejectOpen]=useState(false);
 
   const load = async () => {
     setBusy(true);
@@ -70,6 +75,12 @@ export default function SelectionPoolPage({
   useEffect(() => {
     void load();
   }, [query, refreshKey, approvedOnly]);
+
+  useEffect(()=>{const validSet=new Set((data?.items??[]).map(item=>item.id));setSelectedIds(prev=>prev.filter(id=>validSet.has(id)));},[data?.items]);
+  const toggleSelect=(id:string)=>setSelectedIds(prev=>prev.includes(id)?prev.filter(x=>x!==id):[...prev,id]);
+  const toggleSelectAll=()=>setSelectedIds(prev=>cards.length>0&&cards.every(item=>prev.includes(item.id))?prev.filter(id=>!cards.some(item=>item.id===id)):[...new Set([...prev,...cards.map(item=>item.id)])]);
+  const runBatchDecision=async(action:'APPROVED'|'WATCHLIST')=>{setBatchBusy(true);try{const res=await api.batchDecide(selectedIds,{action,reasonTags:[]});setBatchMessage(`已批量更新 ${res.updatedCount} 款状态`);setSelectedIds([]);await load();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBatchBusy(false);}};
+  const runBatchEvaluate=async()=>{setBatchBusy(true);try{const res=await api.batchEvaluate(selectedIds,'FLASH');setBatchMessage(`批量快评完成：成功 ${res.succeeded} 款，失败 ${res.failed} 款`);await load();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBatchBusy(false);}};
 
   const decide = async (id: string, action: 'APPROVED' | 'WATCHLIST') => {
     try {
@@ -318,6 +329,7 @@ export default function SelectionPoolPage({
         </section>
       )}
 
+      {!approvedOnly&&cards.length>0&&<div className="batch-bar"><div className="batch-select-group"><label><input type="checkbox" checked={cards.length>0&&cards.every(item=>selectedIds.includes(item.id))} onChange={toggleSelectAll}/> 全选本页</label><span>已选 {selectedIds.length} / {cards.length} 款</span>{selectedIds.length>0&&<button className="button ghost" onClick={()=>setSelectedIds([])}>清空</button>}</div><div className="batch-actions"><button className="button primary" disabled={!selectedIds.length||batchBusy} onClick={()=>void runBatchEvaluate()}>{batchBusy?'批量快评中...':'批量 AI 快评 (' + selectedIds.length + ')'}</button><button className="button secondary" disabled={!selectedIds.length||batchBusy} onClick={()=>void runBatchDecision('APPROVED')}>批量采纳</button><button className="button secondary" disabled={!selectedIds.length||batchBusy} onClick={()=>void runBatchDecision('WATCHLIST')}>批量观察</button><button className="button danger" disabled={!selectedIds.length||batchBusy} onClick={()=>setBatchRejectOpen(true)}>批量驳回</button></div>{batchMessage&&<p className="success">{batchMessage}</p>}</div>}
       {busy && !data ? (
         <div className="loading">正在加载选品数据…</div>
       ) : cards.length === 0 ? (
@@ -331,6 +343,7 @@ export default function SelectionPoolPage({
           <table>
             <thead>
               <tr>
+                {!approvedOnly&&<th>选择</th>}
                 <th>商品</th>
                 <th>货源 / 建议价</th>
                 <th>盈亏空间</th>
@@ -341,6 +354,7 @@ export default function SelectionPoolPage({
             <tbody>
               {cards.map((item) => (
                 <tr key={item.id}>
+                  {!approvedOnly&&<td><input type="checkbox" checked={selectedIds.includes(item.id)} onChange={()=>toggleSelect(item.id)} aria-label="select item"/></td>}
                   <td>
                     <b>{item.title}</b>
                     <div className="muted">
@@ -366,7 +380,8 @@ export default function SelectionPoolPage({
                   </td>
                   <td>
                     {item.overallScore} 分{' '}
-                    <span className={'badge tier-' + item.recommendationTier}>
+                    
+        <span className={'badge tier-' + item.recommendationTier}>
                       {item.recommendationTier}
                     </span>
                     <div>{item.l1Result.warnings.slice(0, 1).join('')}</div>
@@ -387,6 +402,8 @@ export default function SelectionPoolPage({
             <ItemCard
               key={item.id}
               item={item}
+              checked={selectedIds.includes(item.id)}
+              onToggleSelect={()=>toggleSelect(item.id)}
               onDetail={() => setSelected(item.id)}
               onDecide={(action) => void decide(item.id, action)}
               onReject={() => setRejectId(item.id)}
@@ -441,6 +458,7 @@ export default function SelectionPoolPage({
           onChanged={() => void load()}
         />
       )}
+      {batchRejectOpen&&<RejectReasonModal itemIds={selectedIds} onClose={()=>setBatchRejectOpen(false)} onSaved={()=>{setBatchRejectOpen(false);setSelectedIds([]);void load();}}/>}
       {rejectId && (
         <RejectReasonModal
           itemId={rejectId}
@@ -458,12 +476,16 @@ export default function SelectionPoolPage({
 function ItemCard({
   item,
   onDetail,
+  checked,
+  onToggleSelect,
   onDecide,
   onReject,
   onEval,
 }: {
   item: SelectionItem;
   onDetail: () => void;
+  checked?:boolean;
+  onToggleSelect?:()=>void;
   onDecide: (action: 'APPROVED' | 'WATCHLIST') => void;
   onReject: () => void;
   onEval: () => void;
@@ -473,8 +495,9 @@ function ItemCard({
     : item.imageUrl;
 
   return (
-    <article className="item-card">
+    <article className={`item-card ${checked?'selected-card':''}`}>
       <div className="card-image" onClick={onDetail} title="点击查看商品详情与 AI 报告">
+        {onToggleSelect&&<label className="card-select-check" onClick={e=>e.stopPropagation()}><input type="checkbox" checked={Boolean(checked)} onChange={onToggleSelect} aria-label="选中商品"/></label>}
         {image ? (
           <img src={image} alt="" loading="lazy" />
         ) : (
@@ -521,6 +544,7 @@ function ItemCard({
               1688货源 <ExternalLink size={13} />
             </a>
           )}
+          {!item.supplyUrl1688&&<a href={build1688SearchUrl(item.title)} target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()}>去 1688 搜同款找供货 <ExternalLink size={13}/></a>}
           <button type="button" className="link-text-btn" onClick={onDetail}>查看详情</button>
         </div>
         {item.l1Result.warnings.slice(0, 2).map((warning) => (

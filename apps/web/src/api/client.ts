@@ -6,7 +6,8 @@ import type { AiReport, ItemInput, ItemPatch, SelectionItem, SelectionRulesConfi
 export type { AiReport, SelectionItem, SelectionRulesConfig };
 export interface AiConfigPublic { configured:boolean; source:'runtime_key'|'runtime_file'|'env_key'|'env_file'|'none'; keyHint:string|null; apiKeyFile:string|null; flashModel:string; proModel:string; updatedAt?:string }
 export interface AiConfigTestResult { ok:boolean; status:number|null; message:string; availableModels?:string[]; testedSource:string; keyHint:string|null }
-export interface Health { ok:boolean; db?:string; aiConfigured:boolean; deepseekConfigured?:boolean; difyConfigured?:boolean; difyEnabled?:boolean; flashModel:string; proModel:string; models?:{flash:string;pro:string}; stats:{total:number}; aiSource?:AiConfigPublic['source']; keyHint?:string|null }
+export interface Health { ok:boolean; db?:string; aiConfigured:boolean; deepseekConfigured?:boolean; difyConfigured?:boolean; difyEnabled?:boolean; extensionVersion?:string; flashModel:string; proModel:string; models?:{flash:string;pro:string}; stats:{total:number}; aiSource?:AiConfigPublic['source']; keyHint?:string|null }
+export interface ExtensionMeta { available:boolean; version:string; fileName:string; downloadUrl:string }
 export interface DifyConfigPublic {enabled:boolean;configured:boolean;source:'saved'|'env'|'none';apiBaseUrl:string;datasetId:string|null;keyHint:string|null;documentId:string|null;lastSyncAt:string|null;lastSyncStatus:'ok'|'error'|null;lastSyncMessage:string|null;updatedAt?:string}
 export interface DifyTestResult {ok:boolean;status:number|null;message:string;documentCount?:number}
 export interface DifySyncResult {ok:boolean;syncedCount:number;failedCount:number;message:string}
@@ -23,10 +24,12 @@ export function getOperatorName(){try{return localStorage.getItem(operatorNameSt
 type DecisionPayload={action:'APPROVED'|'WATCHLIST'|'REJECTED';reasonTags:string[];note?:string;operatorName?:string};
 const withOperator=(body:DecisionPayload)=>({...body,operatorName:body.operatorName??(getOperatorName()||undefined)});
 export const exportItemsUrl=(params:ItemQuery & {format:'csv'|'json'})=>`/api/items/export?${queryString(params)}`;
+export const extensionDownloadUrl=(origin?:string)=>`/api/extension/download${origin?`?origin=${encodeURIComponent(origin)}`:''}`;
 export const api={
  sourcingJobs:(params:{clientId?:string;mineOnly?:boolean}={})=>request<{jobs:SourcingJob[]}>('/api/sourcing-jobs?'+queryString(params)), sourcingJob:(id:string)=>request<SourcingJobDetail>('/api/sourcing-jobs/'+encodeURIComponent(id)), createSourcingJob:(payload:{brief:string;targetCount?:number;maxKeywords?:number;autoEvaluateLimit?:number;autoEvaluateDepth?:'FLASH'|'PRO';customKeywords?:string[];clientId?:string;operatorName?:string})=>request<{job:SourcingJob}>('/api/sourcing-jobs',json(payload)), cancelSourcingJob:(id:string)=>request<{job:SourcingJob}>('/api/sourcing-jobs/'+encodeURIComponent(id)+'/cancel',json({})), finishSourcingCollection:(id:string)=>request<{job:SourcingJob;evaluating:boolean}>('/api/sourcing-jobs/'+encodeURIComponent(id)+'/finish-collection',json({})),
 
  health:()=>request<Health>('/api/health'),
+ extensionMeta:()=>request<ExtensionMeta>('/api/extension/meta'),
  aiConfig:()=>request<AiConfigPublic>('/api/ai-config'),
  saveAiConfig:(payload:{apiKey?:string|null;apiKeyFile?:string|null;flashModel?:string|null;proModel?:string|null;clearSavedKey?:boolean})=>request<AiConfigPublic>('/api/ai-config',{method:'PUT',body:JSON.stringify(payload)}),
  testAiConfig:(payload?:{apiKey?:string|null;apiKeyFile?:string|null;flashModel?:string|null;proModel?:string|null})=>request<AiConfigTestResult>('/api/ai-config/test',{method:'POST',body:JSON.stringify(payload??{})}),

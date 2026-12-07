@@ -15,13 +15,14 @@ import { exportCsv, normalizeImportItems, parseCsv } from './services/importer.j
 import { defaultAiConfigPath, getPublicAiConfig, saveAiConfig, testDeepseekConnection } from './services/ai-config.js';
 import { defaultDifyConfigPath, difyConfigPathForAiConfig, getPublicDifyConfig, saveDifyConfig, testDifyConnection } from './services/dify-config.js';
 import { syncDecisionsToDify, syncDecisionToDify, type DecisionSyncEntry } from './services/dify-client.js';
+import { buildExtensionZip, getExtensionMeta, normalizeExtensionOrigin } from './services/extension-packager.js';
 
 const shopView = (r: any) => ({ id: r.id, platform: r.platform, shopName: r.shop_name, shopUrl: r.shop_url, styleTags: JSON.parse(r.style_tags_json), enabled: Boolean(r.enabled), notes: r.notes, lastPatrolledAt: r.last_patrolled_at, createdAt: r.created_at, updatedAt: r.updated_at });
 const sourceView = (r: any) => ({ id: r.id, itemId: r.item_id, platform: r.platform, url: r.url, title: r.title, priceYuan: r.price_yuan, shopName: r.shop_name, note: r.note, createdAt: r.created_at });
 const decisionWithOperatorSchema=z.object({action:z.enum(['APPROVED','WATCHLIST','REJECTED']),reasonTags:z.array(z.string().trim().min(1).max(100)).max(30),note:z.string().max(10000).default(''),operatorName:z.string().trim().max(50).optional()}).strict().refine(v=>v.action!=='REJECTED'||v.reasonTags.length>0,'拒绝时至少选择一个原因');
 const sortItems = (items: any[], sort: string) => items.sort(({ overallScore: a, totalSales: c, pricing: d, discoveredAt: f }, { overallScore: b, totalSales: e, pricing: g, discoveredAt: h }: any) => sort === 'score' ? b-a : sort === 'sales' ? e-c : sort === 'roi' ? (d.breakEvenRoi ?? Infinity)-(g.breakEvenRoi ?? Infinity) : h.localeCompare(f));
 function matches(i: any, q: any) { return (!q.platform || i.platform === q.platform) && (!q.status || i.status === q.status) && (!q.tier || i.recommendationTier === q.tier) && (!q.q || [i.title, i.shopName, i.category].join(' ').toLowerCase().includes(q.q.toLowerCase())); }
-export function buildApp(options: { db?: DB; imageDir?: string; aiConfigPath?: string; difyConfigPath?: string } = {}) {
+export function buildApp(options: { db?: DB; imageDir?: string; aiConfigPath?: string; difyConfigPath?: string; extensionDir?: string } = {}) {
  const db=options.db??openDatabase(), imageDir=options.imageDir??config.imageDir, aiConfigPath=options.aiConfigPath??defaultAiConfigPath(), difyConfigPath=options.difyConfigPath??(options.aiConfigPath?difyConfigPathForAiConfig(aiConfigPath):defaultDifyConfigPath(config.dbPath)), repo=new SelectionRepo(db), app=Fastify({logger:false,bodyLimit:10*1024*1024});
  app.register(cors,{origin:(origin,cb)=>{if(!origin)return cb(null,true);const allowed=new Set([config.corsOrigin,'http://127.0.0.1:5173','http://localhost:5173']);if(allowed.has(origin)||/^(chrome|edge)-extension:\/\//.test(origin))return cb(null,true);return cb(null,false);}});
  const err=(reply:any,e:any)=>reply.code(400).send({error:e instanceof z.ZodError?e.issues.map(x=>x.message).join('; '):e instanceof Error?e.message:'Invalid request'});
@@ -29,7 +30,25 @@ app.get('/api/sourcing-jobs',async(req:any)=>{const clientId=typeof req.query?.c
 app.get('/api/sourcing-jobs/:id',async(req:any,reply)=>{const job=sourcing.getSourcingJob(db,req.params.id);if(!job)return reply.code(404).send({error:'任务不存在'});return {job,items:job.importedItemIds.map(id=>repo.get(id)).filter(x=>x!==null).sort((a,b)=>b.overallScore-a.overallScore||b.totalSales-a.totalSales)}});
 app.post('/api/sourcing-jobs',async(req:any,reply)=>{try{const b=z.object({brief:z.string().trim().min(2).max(500),targetCount:z.number().int().min(5).max(80).optional(),maxKeywords:z.number().int().min(1).max(6).optional(),autoEvaluateLimit:z.number().int().min(0).max(30).optional(),autoEvaluateDepth:z.enum(['FLASH','PRO']).optional(),customKeywords:z.array(z.string().max(150)).max(30).optional(),clientId:z.string().trim().max(100).optional(),operatorName:z.string().trim().max(50).optional()}).parse(req.body);return reply.code(201).send({job:await sourcing.createSourcingJob(db,b,aiConfigPath,difyConfigPath)})}catch(e){return err(reply,e)}});
 for(const action of ['claim','batch','pause','finish-collection','cancel'])app.post('/api/sourcing-jobs/:id/'+action,async(req:any,reply)=>{try{const id=req.params.id;if(!sourcing.getSourcingJob(db,id))return reply.code(404).send({error:'任务不存在'});switch(action){case 'claim':{const b=z.object({clientId:z.string().trim().max(100).optional()}).parse(req.body??{});return {job:sourcing.claimSourcingJob(db,id,b.clientId)}}case 'cancel':return {job:sourcing.cancelSourcingJob(db,id)};case 'batch':return await sourcing.ingestSourcingBatch(db,id,z.object({keywordIndex:z.number().int().min(0).optional(),keyword:z.string().max(150).optional(),category:z.string().max(100).optional(),items:z.array(z.unknown()).max(100)}).parse(req.body),imageDir);case 'pause':{const b=z.object({reason:z.string().min(1).max(500),keywordIndex:z.number().int().min(0).optional()}).parse(req.body);return {job:sourcing.pauseSourcingJob(db,id,b.reason,b.keywordIndex)}}default:{const b=z.object({awaitEvaluation:z.boolean().optional()}).parse(req.body??{});return await sourcing.finishSourcingCollection(db,id,{...b,imageDir,aiConfigPath,difyConfigPath})}}}catch(e:any){if(action==='claim'&&e?.statusCode===409)return reply.code(409).send({error:e.message});return err(reply,e)}});
- app.get('/api/health',async()=>{const [ai,dify]=await Promise.all([getPublicAiConfig(aiConfigPath),getPublicDifyConfig(difyConfigPath)]);return {ok:true,db:'sqlite',aiConfigured:ai.configured,deepseekConfigured:ai.configured,models:{flash:ai.flashModel,pro:ai.proModel},flashModel:ai.flashModel,proModel:ai.proModel,aiSource:ai.source,keyHint:ai.keyHint,difyConfigured:dify.configured,difyEnabled:dify.enabled,stats:{total:repo.all().length}};});
+ app.get('/api/health',async()=>{const [ai,dify,extension]=await Promise.all([getPublicAiConfig(aiConfigPath),getPublicDifyConfig(difyConfigPath),getExtensionMeta(options.extensionDir)]);return {ok:true,db:'sqlite',aiConfigured:ai.configured,deepseekConfigured:ai.configured,models:{flash:ai.flashModel,pro:ai.proModel},flashModel:ai.flashModel,proModel:ai.proModel,aiSource:ai.source,keyHint:ai.keyHint,difyConfigured:dify.configured,difyEnabled:dify.enabled,extensionVersion:extension.version,stats:{total:repo.all().length}};});
+ app.get('/api/extension/meta',async()=>getExtensionMeta(options.extensionDir));
+ app.get('/api/extension/download',async(req:any,reply)=>{
+  if(!(await getExtensionMeta(options.extensionDir)).available)return reply.code(404).send({error:'插件目录不可用'});
+  let origin:string;
+  try{
+   if(req.query?.origin!==undefined){
+    if(typeof req.query.origin!=='string')throw normalizeExtensionOrigin(null);
+    origin=normalizeExtensionOrigin(req.query.origin);
+   }else{
+    const header=(value:unknown)=>Array.isArray(value)?value[0]:typeof value==='string'?value:undefined;
+    const proto=header(req.headers['x-forwarded-proto'])||req.protocol,host=header(req.headers['x-forwarded-host'])||header(req.headers.host);
+    origin=normalizeExtensionOrigin(proto&&host?`${proto}://${host}`:config.corsOrigin);
+   }
+  }catch(error){return reply.code(400).send({error:error instanceof Error?error.message:'无效的工作台地址，仅支持 http:// 或 https://'});}
+  const result=await buildExtensionZip(origin,options.extensionDir);
+  if(!result)return reply.code(404).send({error:'插件目录不可用'});
+  return reply.header('Content-Type','application/zip').header('Content-Disposition',`attachment; filename=${JSON.stringify(result.fileName)}`).header('Cache-Control','no-store').send(result.buffer);
+ });
  app.get('/api/ai-config',async()=>getPublicAiConfig(aiConfigPath));
  const aiPatch=z.object({apiKey:z.string().nullable().optional(),apiKeyFile:z.string().nullable().optional(),flashModel:z.string().nullable().optional(),proModel:z.string().nullable().optional(),clearSavedKey:z.boolean().optional()});
  app.put('/api/ai-config',async(req:any,reply)=>{try{return await saveAiConfig(aiConfigPath,aiPatch.parse(req.body));}catch(e){return err(reply,e);}});

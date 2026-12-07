@@ -1,18 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
-import {api,getOperatorName,operatorNameStorageKey,type SourcingJob,type SourcingJobDetail} from '../api/client';
-
-export function sendBridge(type:string,payload?:unknown):Promise<any>{
-  return new Promise((resolve,reject)=>{
-    const requestId=Array.from(crypto.getRandomValues(new Uint32Array(4)),value=>value.toString(16).padStart(8,'0')).join('');
-    const listener=(event:MessageEvent)=>{
-      if(event.source!==window||event.origin!==location.origin||event.data?.source!=='menswear-extension'||event.data.requestId!==requestId)return;
-      clearTimeout(timer);window.removeEventListener('message',listener);
-      event.data.ok?resolve(event.data):reject(Error(event.data.error||'插件请求失败'));
-    };
-    const timer=setTimeout(()=>{window.removeEventListener('message',listener);reject(Error('未检测到扩展桥接'))},1500);
-    window.addEventListener('message',listener);window.postMessage({source:'menswear-workbench',type,requestId,payload},location.origin);
-  });
-}
+import {api,extensionDownloadUrl,getOperatorName,operatorNameStorageKey,type SourcingJob,type SourcingJobDetail} from '../api/client';
+import {sendBridge} from '../api/extension-bridge';
 
 const labels:Record<string,string>={QUEUED:'排队中',COLLECTING:'自动搜品中',PAUSED_AUTH:'等待人工验证',EVALUATING:'DeepSeek 看图初筛中',COMPLETED:'已完成',CANCELLED:'已取消',FAILED:'失败'};
 const active=['QUEUED','COLLECTING','PAUSED_AUTH','EVALUATING'];
@@ -21,14 +9,23 @@ export default function AutoSourcingModal({open,onClose,onPoolUpdated,onOpenExte
   const [brief,setBrief]=useState('寻找秋冬商务休闲男装夹克与针织外套，偏好基础百搭、高回头率、非大牌款');
   const [targetCount,setTarget]=useState(30),[autoEvaluateLimit,setLimit]=useState(12),[custom,setCustom]=useState('');
   const [version,setVersion]=useState(''),[extClientId,setExtClientId]=useState(''),[operatorName,setOperatorName]=useState(getOperatorName),[mineOnly,setMineOnly]=useState(false);
+  const [extensionMeta,setExtensionMeta]=useState<Awaited<ReturnType<typeof api.extensionMeta>>|null>(null);
   const [jobs,setJobs]=useState<SourcingJob[]>([]),[id,setId]=useState(''),[detail,setDetail]=useState<SourcingJobDetail|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const notified=useRef(new Set<string>()),updated=useRef(onPoolUpdated);updated.current=onPoolUpdated;
 
   useEffect(()=>{
     if(!open)return;
     let live=true;
-    setVersion('');setExtClientId('');
-    void sendBridge('MWEXT_PING').then(info=>{if(live){setVersion(typeof info.version==='string'?info.version:'');setExtClientId(typeof info.clientId==='string'?info.clientId:'')}}).catch(()=>{});
+    setVersion('');setExtClientId('');setExtensionMeta(null);
+    void Promise.allSettled([api.extensionMeta(),sendBridge('MWEXT_PING')]).then(([metaResult,bridgeResult])=>{
+      if(!live)return;
+      if(metaResult.status==='fulfilled')setExtensionMeta(metaResult.value);
+      if(bridgeResult.status==='fulfilled'){
+        const info=bridgeResult.value;
+        setVersion(typeof info.version==='string'?info.version:'');
+        setExtClientId(typeof info.clientId==='string'?info.clientId:'');
+      }
+    });
     return()=>{live=false};
   },[open]);
 
@@ -66,6 +63,7 @@ export default function AutoSourcingModal({open,onClose,onPoolUpdated,onOpenExte
   };
   if(!open)return null;
   const isolated=version.startsWith('0.4.')&&!!extClientId,legacy=version.startsWith('0.3.'),ready=isolated||legacy;
+  const extensionOutdated=!!version&&!!extensionMeta?.available&&version!==extensionMeta.version;
   const visibleJobs=mineOnly&&extClientId?jobs.filter(task=>task.clientId===extClientId):jobs;
   const job=detail?.job.id===id&&(!mineOnly||!extClientId||detail.job.clientId===extClientId)?detail.job:undefined;
   const foreign=!!job?.clientId&&job.clientId!==extClientId;
@@ -74,9 +72,12 @@ export default function AutoSourcingModal({open,onClose,onPoolUpdated,onOpenExte
   return <div className='overlay' onMouseDown={event=>event.target===event.currentTarget&&onClose()}>
     <section className='modal wide sourcing-modal' role='dialog' aria-modal='true' aria-label='AI 自动找品'>
       <header className='modal-head'><h2>AI 自动找品</h2><button className='icon-button' onClick={onClose} aria-label='关闭'>×</button></header>
-      <div className={'ext-status-bar '+(ready?'ready':'warning')}>
-        {isolated?'插件已就绪 v'+version+'（同浏览器联动 · 多人队列已隔离）':legacy?'插件已就绪 v'+version+'（旧版本，建议更新到 v0.4.0 以支持多人队列隔离）':'未检测到可用的扩展桥接，请重新加载插件并刷新本页'}
+      <div className={'ext-status-bar '+(ready&&!extensionOutdated?'ready':'warning')}>
+        <span>{!version?'未检测到浏览器插件':extensionMeta?.available&&version!==extensionMeta.version?`插件版本不一致：当前 v${version}，服务端最新版 v${extensionMeta.version}`:isolated?'插件已就绪 v'+version+'（同浏览器联动 · 多人队列已隔离）':legacy?'插件已就绪 v'+version+'（旧版本，建议升级）':'插件已就绪 v'+version}</span>
         {!ready&&<button type='button' className='button secondary' onClick={onOpenExtensionGuide}>查看插件安装说明</button>}
+        {extensionMeta?.available&&(!version||version!==extensionMeta.version)&&<a className='button primary' href={extensionDownloadUrl(window.location.origin)} download={extensionMeta.fileName}>下载最新版 v{extensionMeta.version}</a>}
+        {extensionOutdated&&<span>更新后覆盖原解压目录，再到扩展管理页点「刷新」即可生效。</span>}
+        {extensionMeta&&!extensionMeta.available&&<span>服务器插件包暂不可用</span>}
       </div>
       {error&&<div role='alert' className='inline-banner bad'>{error}</div>}
       <form onSubmit={event=>{

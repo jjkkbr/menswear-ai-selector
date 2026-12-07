@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import vm from 'node:vm';
 const require=createRequire(import.meta.url);
 require('../adapters/taobao.js');const taobao=globalThis.TaobaoAdapter;
 require('../adapters/1688.js');const a1688=globalThis.Supply1688Adapter;
@@ -18,3 +19,27 @@ test('SEM lazy image card extraction',()=>{const old=globalThis.document;try{con
 
 test('build Taobao search URL and workbench bridge manifest',async()=>{assert.equal(taobao.buildSearchUrl('秋冬男装 夹克','sale-desc'),'https://s.taobao.com/search?q=%E7%A7%8B%E5%86%AC%E7%94%B7%E8%A3%85%20%E5%A4%B9%E5%85%8B&sort=sale-desc');const manifest=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../manifest.json',import.meta.url),'utf8'));assert.ok(manifest.permissions.includes('alarms'));for(const origin of ['http://127.0.0.1:5173/*','http://localhost:5173/*'])assert.ok(manifest.content_scripts.some(x=>x.js?.includes('workbench-bridge.js')&&x.matches.includes(origin)));});
 test('background imports shared Taobao URL builder',async()=>{const {readFile}=await import('node:fs/promises');assert.match(await readFile(new URL('../background.js',import.meta.url),'utf8'),/importScripts\('adapters\/taobao.js'\)/)});
+test('extension assigns and preserves a stable client id',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const source=await readFile(new URL('../config.js',import.meta.url),'utf8');
+  const saved={},storage={local:{get:async defaults=>Object.fromEntries(Object.entries(defaults).map(([key,value])=>[key,saved[key]??value])),set:async value=>Object.assign(saved,value)}};
+  let generated=0;
+  const worker={chrome:{storage},importScripts(){},URL,crypto:{randomUUID:()=>{generated++;return '12345678-abcd-ef01-2345-6789abcdef01'}}};
+  const popup={chrome:{storage,runtime:{sendMessage:async()=>({ok:true,data:await worker.MenswearExtConfig.getConfig()})}},URL};
+  vm.runInNewContext(source,worker);
+  vm.runInNewContext(source,popup);
+  const [first,again]=await Promise.all([popup.MenswearExtConfig.getConfig(),worker.MenswearExtConfig.getConfig()]);
+  assert.equal(first.clientId,'ext-12345678-abcd-ef01-2345-6789abcdef01');
+  assert.equal(again.clientId,first.clientId);
+  assert.equal(first.operatorName,'');
+  const updated=await popup.MenswearExtConfig.saveConfig({operatorName:' 小林 ',apiBaseUrl:'http://192.168.1.10:3100'});
+  assert.equal(updated.clientId,first.clientId);
+  assert.equal((await worker.MenswearExtConfig.getConfig()).apiBaseUrl,'http://192.168.1.10:3100');
+  assert.equal((await worker.MenswearExtConfig.getConfig()).operatorName,'小林');
+  const restarted={chrome:{storage},importScripts(){},URL,crypto:worker.crypto};
+  vm.runInNewContext(source,restarted);
+  assert.equal((await restarted.MenswearExtConfig.getConfig()).clientId,first.clientId);
+  assert.equal(generated,1);
+  const manifest=JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
+  assert.equal(manifest.version,'0.4.0');
+});

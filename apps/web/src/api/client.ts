@@ -1,12 +1,15 @@
 export interface SourcingKeywordPlan {keyword:string;category:string;reason:string;sort:'sale-desc'|'default'}
 export type SourcingJobStatus='QUEUED'|'COLLECTING'|'PAUSED_AUTH'|'EVALUATING'|'COMPLETED'|'CANCELLED'|'FAILED';
-export interface SourcingJob {id:string;brief:string;platform:string;targetCount:number;autoEvaluateLimit:number;autoEvaluateDepth:'FLASH'|'PRO';status:SourcingJobStatus;plannerSource:string;plannerRationale:string;keywords:SourcingKeywordPlan[];currentKeywordIndex:number;capturedCount:number;importedItemIds:string[];evaluatedCount:number;evaluationFailedCount:number;recommendedCount:number;pauseReason:string|null;error:string|null;logs:{at:string;message:string}[];createdAt:string;updatedAt:string;completedAt:string|null}
+export interface SourcingJob {id:string;brief:string;platform:string;targetCount:number;autoEvaluateLimit:number;autoEvaluateDepth:'FLASH'|'PRO';status:SourcingJobStatus;plannerSource:string;plannerRationale:string;keywords:SourcingKeywordPlan[];currentKeywordIndex:number;capturedCount:number;importedItemIds:string[];evaluatedCount:number;evaluationFailedCount:number;recommendedCount:number;pauseReason:string|null;error:string|null;logs:{at:string;message:string}[];createdAt:string;updatedAt:string;completedAt:string|null;clientId?:string|null;operatorName?:string}
 export interface SourcingJobDetail {job:SourcingJob;items:SelectionItem[]}
 import type { AiReport, ItemInput, ItemPatch, SelectionItem, SelectionRulesConfig } from '@menswear/shared';
 export type { AiReport, SelectionItem, SelectionRulesConfig };
 export interface AiConfigPublic { configured:boolean; source:'runtime_key'|'runtime_file'|'env_key'|'env_file'|'none'; keyHint:string|null; apiKeyFile:string|null; flashModel:string; proModel:string; updatedAt?:string }
 export interface AiConfigTestResult { ok:boolean; status:number|null; message:string; availableModels?:string[]; testedSource:string; keyHint:string|null }
-export interface Health { ok:boolean; db?:string; aiConfigured:boolean; deepseekConfigured?:boolean; flashModel:string; proModel:string; models?:{flash:string;pro:string}; stats:{total:number}; aiSource?:AiConfigPublic['source']; keyHint?:string|null }
+export interface Health { ok:boolean; db?:string; aiConfigured:boolean; deepseekConfigured?:boolean; difyConfigured?:boolean; difyEnabled?:boolean; flashModel:string; proModel:string; models?:{flash:string;pro:string}; stats:{total:number}; aiSource?:AiConfigPublic['source']; keyHint?:string|null }
+export interface DifyConfigPublic {enabled:boolean;configured:boolean;source:'saved'|'env'|'none';apiBaseUrl:string;datasetId:string|null;keyHint:string|null;documentId:string|null;lastSyncAt:string|null;lastSyncStatus:'ok'|'error'|null;lastSyncMessage:string|null;updatedAt?:string}
+export interface DifyTestResult {ok:boolean;status:number|null;message:string;documentCount?:number}
+export interface DifySyncResult {ok:boolean;syncedCount:number;failedCount:number;message:string}
 export interface ItemDetail { item: SelectionItem; snapshots: Array<{id:string;sourcePriceYuan:number|null;sevenDaySales:number;thirtyDaySales:number;totalSales:number;reviewCount:number;capturedAt:string}>; sources: Array<{id:string;platform:string;url:string;title:string;priceYuan:number|null;shopName:string;note:string;createdAt:string}>; decisions: Array<{id:string;action:string;reasonTags:string[];note:string;createdAt:string}> }
 export interface ItemList { items: SelectionItem[]; total:number; page:number; pageSize:number; summaryCounts:Record<string,number> }
 export interface Shop { id:string; platform:'taobao'|'pdd'|'douyin'; shopName:string; shopUrl:string; styleTags:string[]; enabled:boolean; notes:string }
@@ -15,14 +18,22 @@ export interface ItemQuery {platform?:string;status?:string;tier?:string;q?:stri
 const queryString=(params:object)=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value!==undefined&&value!==null&&value!=='')search.set(key,String(value));return search.toString()};
 async function request<T>(path:string,init?:RequestInit):Promise<T>{let res:Response;try{res=await fetch(path,{...init,headers:{...(init?.body?{'content-type':'application/json'}:{}),...init?.headers}})}catch(e){throw new Error(`无法连接选品服务：${e instanceof Error?e.message:'网络错误'}`)}if(!res.ok){let detail=`HTTP ${res.status}`;try{const body=await res.json() as {error?:string};detail=body.error||detail}catch{}throw new Error(`请求失败：${detail}`)}if(res.status===204)return undefined as T;return res.json() as Promise<T>}
 const json=(body:unknown):RequestInit=>({method:'POST',body:JSON.stringify(body)});
+export const operatorNameStorageKey='menswear_operator_name';
+export function getOperatorName(){try{return localStorage.getItem(operatorNameStorageKey)?.trim().slice(0,50)||''}catch{return ''}}
+type DecisionPayload={action:'APPROVED'|'WATCHLIST'|'REJECTED';reasonTags:string[];note?:string;operatorName?:string};
+const withOperator=(body:DecisionPayload)=>({...body,operatorName:body.operatorName??(getOperatorName()||undefined)});
 export const exportItemsUrl=(params:ItemQuery & {format:'csv'|'json'})=>`/api/items/export?${queryString(params)}`;
 export const api={
- sourcingJobs:()=>request<{jobs:SourcingJob[]}>('/api/sourcing-jobs'), sourcingJob:(id:string)=>request<SourcingJobDetail>('/api/sourcing-jobs/'+encodeURIComponent(id)), createSourcingJob:(payload:{brief:string;targetCount?:number;maxKeywords?:number;autoEvaluateLimit?:number;autoEvaluateDepth?:'FLASH'|'PRO';customKeywords?:string[]})=>request<{job:SourcingJob}>('/api/sourcing-jobs',json(payload)), cancelSourcingJob:(id:string)=>request<{job:SourcingJob}>('/api/sourcing-jobs/'+encodeURIComponent(id)+'/cancel',json({})), finishSourcingCollection:(id:string)=>request<{job:SourcingJob;evaluating:boolean}>('/api/sourcing-jobs/'+encodeURIComponent(id)+'/finish-collection',json({})),
+ sourcingJobs:(params:{clientId?:string;mineOnly?:boolean}={})=>request<{jobs:SourcingJob[]}>('/api/sourcing-jobs?'+queryString(params)), sourcingJob:(id:string)=>request<SourcingJobDetail>('/api/sourcing-jobs/'+encodeURIComponent(id)), createSourcingJob:(payload:{brief:string;targetCount?:number;maxKeywords?:number;autoEvaluateLimit?:number;autoEvaluateDepth?:'FLASH'|'PRO';customKeywords?:string[];clientId?:string;operatorName?:string})=>request<{job:SourcingJob}>('/api/sourcing-jobs',json(payload)), cancelSourcingJob:(id:string)=>request<{job:SourcingJob}>('/api/sourcing-jobs/'+encodeURIComponent(id)+'/cancel',json({})), finishSourcingCollection:(id:string)=>request<{job:SourcingJob;evaluating:boolean}>('/api/sourcing-jobs/'+encodeURIComponent(id)+'/finish-collection',json({})),
 
  health:()=>request<Health>('/api/health'),
  aiConfig:()=>request<AiConfigPublic>('/api/ai-config'),
  saveAiConfig:(payload:{apiKey?:string|null;apiKeyFile?:string|null;flashModel?:string|null;proModel?:string|null;clearSavedKey?:boolean})=>request<AiConfigPublic>('/api/ai-config',{method:'PUT',body:JSON.stringify(payload)}),
  testAiConfig:(payload?:{apiKey?:string|null;apiKeyFile?:string|null;flashModel?:string|null;proModel?:string|null})=>request<AiConfigTestResult>('/api/ai-config/test',{method:'POST',body:JSON.stringify(payload??{})}),
+ difyConfig:()=>request<DifyConfigPublic>('/api/dify-config'),
+ saveDifyConfig:(payload:{enabled?:boolean;apiBaseUrl?:string|null;datasetId?:string|null;apiKey?:string|null;clearSavedKey?:boolean})=>request<DifyConfigPublic>('/api/dify-config',{method:'PUT',body:JSON.stringify(payload)}),
+ testDifyConfig:(payload?:{enabled?:boolean;apiBaseUrl?:string|null;datasetId?:string|null;apiKey?:string|null})=>request<DifyTestResult>('/api/dify-config/test',json(payload??{})),
+ syncDifyHistory:()=>request<DifySyncResult>('/api/dify-config/sync-history',json({})),
  items:(params:ItemQuery={})=>request<ItemList>(`/api/items?${queryString(params)}`),
  createItem:(body:ItemInput)=>request<SelectionItem>('/api/items',json(body)),
  importItems:(body:{format:'csv'|'json';csvText?:string;items?:Partial<ItemInput>[]})=>request<{importedCount:number;updatedCount:number;failedRows:Array<{row:number;error:string}>;itemIds:string[]}>('/api/items/import',json(body)),
@@ -30,9 +41,9 @@ export const api={
  patchItem:(id:string,body:ItemPatch)=>request<SelectionItem>(`/api/items/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(body),headers:{'content-type':'application/json'}}),
  deleteItem:(id:string)=>request<void>(`/api/items/${encodeURIComponent(id)}`,{method:'DELETE'}),
  batchEvaluate:(itemIds:string[],depth:'FLASH'|'PRO'='FLASH')=>request<{succeeded:number;failed:number;results:Array<{id:string;ok:boolean;tier?:string;score?:number;error?:string}>}>('/api/items/batch/evaluate',json({itemIds,depth})),
- batchDecide:(itemIds:string[],body:{action:'APPROVED'|'WATCHLIST'|'REJECTED';reasonTags:string[];note?:string})=>request<{updatedCount:number;missingIds:string[]}>('/api/items/batch/decision',json({itemIds,...body})),
+ batchDecide:(itemIds:string[],body:DecisionPayload)=>request<{updatedCount:number;missingIds:string[]}>('/api/items/batch/decision',json({itemIds,...withOperator(body)})),
  evaluate:(id:string,depth:'FLASH'|'PRO')=>request<{item:SelectionItem;report:AiReport|null}>(`/api/items/${encodeURIComponent(id)}/evaluate`,json({depth})),
- decide:(id:string,body:{action:'APPROVED'|'WATCHLIST'|'REJECTED';reasonTags:string[];note?:string})=>request<SelectionItem>(`/api/items/${encodeURIComponent(id)}/decision`,json(body)),
+ decide:(id:string,body:DecisionPayload)=>request<SelectionItem>(`/api/items/${encodeURIComponent(id)}/decision`,json(withOperator(body))),
  addSource:(id:string,body:{platform:'taobao'|'pdd'|'douyin'|'1688';url:string;title?:string;priceYuan?:number|null;shopName?:string;note?:string})=>request<ItemDetail['sources'][number]>(`/api/items/${encodeURIComponent(id)}/sources`,json(body)),
  deleteSource:(id:string,sourceId:string)=>request<void>(`/api/items/${encodeURIComponent(id)}/sources/${encodeURIComponent(sourceId)}`,{method:'DELETE'}),
  memory:()=>request<DecisionMemory>('/api/decisions/memory'),

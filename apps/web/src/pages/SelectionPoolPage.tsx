@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, exportItemsUrl } from '../api/client';
 import type { ItemQuery, SelectionItem } from '../api/client';
 import { build1688SearchUrl } from '../utils/sourcingLinks';
+import { formatPlatform, formatStatus, formatTier } from '../utils/labels';
 import AddItemModal from '../components/AddItemModal';
 import ItemDetailDrawer from '../components/ItemDetailDrawer';
 import RejectReasonModal from '../components/RejectReasonModal';
@@ -173,7 +174,7 @@ export default function SelectionPoolPage({
         <div className="kpi-strip">
           {[
             ['总候选', data?.summaryCounts.total ?? '—', 'total'],
-            ['AI 推荐 GO', data?.summaryCounts.GO ?? '—', 'GO'],
+            ['AI 推荐', data?.summaryCounts.GO ?? '—', 'GO'],
             ['待上品', data?.summaryCounts.APPROVED ?? '—', 'APPROVED'],
             ['缺供货价', data?.summaryCounts.NEEDS_DATA ?? '—', 'NEEDS_DATA'],
             ['已驳回', data?.summaryCounts.REJECTED ?? '—', 'REJECTED'],
@@ -226,7 +227,7 @@ export default function SelectionPoolPage({
         >
           <option value="">全部状态</option>
           {['NEW', 'SCORED', 'APPROVED', 'WATCHLIST', 'REJECTED'].map((status) => (
-            <option key={status}>{status}</option>
+            <option key={status} value={status}>{formatStatus(status)}</option>
           ))}
         </select>
         <select
@@ -238,7 +239,7 @@ export default function SelectionPoolPage({
         >
           <option value="">全部推荐层级</option>
           {['GO', 'WATCH', 'NEEDS_DATA', 'NO_GO'].map((tier) => (
-            <option key={tier}>{tier}</option>
+            <option key={tier} value={tier}>{formatTier(tier)}</option>
           ))}
         </select>
         <select
@@ -358,7 +359,7 @@ export default function SelectionPoolPage({
                   <td>
                     <b>{item.title}</b>
                     <div className="muted">
-                      {item.canonicalId} · {item.platform} · {item.shopName}
+                      {item.canonicalId} · {formatPlatform(item.platform)} · {item.shopName}
                     </div>
                     <a href={item.productUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
                       原商品 <ExternalLink size={12} />
@@ -382,7 +383,7 @@ export default function SelectionPoolPage({
                     {item.overallScore} 分{' '}
                     
         <span className={'badge tier-' + item.recommendationTier}>
-                      {item.recommendationTier}
+                      {formatTier(item.recommendationTier)}
                     </span>
                     <div>{item.l1Result.warnings.slice(0, 1).join('')}</div>
                   </td>
@@ -504,12 +505,12 @@ function ItemCard({
           <div className="image-placeholder">暂无主图</div>
         )}
         <span className={'badge tier-' + item.recommendationTier}>
-          {item.recommendationTier}
+          {formatTier(item.recommendationTier)}
         </span>
       </div>
       <div className="card-body">
         <div className="card-meta">
-          <span className="badge">{item.platform}</span>
+          <span className="badge">{formatPlatform(item.platform)}</span>
           <span className="muted">{item.canonicalId}</span>
           <b>
             {item.overallScore}

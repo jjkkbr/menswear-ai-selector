@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {api,extensionDownloadUrl,getOperatorName,operatorNameStorageKey,type SourcingJob,type SourcingJobDetail} from '../api/client';
 import {sendBridge} from '../api/extension-bridge';
+import {formatTier} from '../utils/labels';
 
 const labels:Record<string,string>={QUEUED:'排队中',COLLECTING:'自动搜品中',PAUSED_AUTH:'等待人工验证',EVALUATING:'DeepSeek 看图初筛中',COMPLETED:'已完成',CANCELLED:'已取消',FAILED:'失败'};
 const active=['QUEUED','COLLECTING','PAUSED_AUTH','EVALUATING'];
@@ -104,16 +105,16 @@ export default function AutoSourcingModal({open,onClose,onPoolUpdated,onOpenExte
         {visibleJobs.map(task=><button className='button secondary' key={task.id} onClick={()=>setId(task.id)}>{task.brief.slice(0,16)} · {labels[task.status]} · {ownerLabel(task)}</button>)}
       </div>
       {job&&<section>
-        <h3>{labels[job.status]} {job.status}</h3>
+        <h3>{labels[job.status]}</h3>
         <div className='keyword-chips'><span className='badge'>运营：{ownerLabel(job)}</span>{job.clientId&&<span className='badge'>{job.clientId===extClientId?'本机':'其他浏览器'}</span>}</div>
         <span className='badge'>{job.plannerSource==='deepseek'?'DeepSeek 策划':job.plannerSource==='manual'?'人工指定':'规则默认'}</span><p>{job.plannerRationale}</p>
         <div className='keyword-chips'>{job.keywords.map(keyword=><span className='badge' key={keyword.keyword} title={keyword.reason}>{keyword.keyword} · {keyword.reason}</span>)}</div>
-        <div className='sourcing-metrics'><b>已采集 {job.capturedCount} / {job.targetCount}</b><b>DeepSeek 初筛 {job.evaluatedCount} / {job.autoEvaluateLimit}</b><b>推荐 GO/WATCH {job.recommendedCount}</b></div>
+        <div className='sourcing-metrics'><b>已采集 {job.capturedCount} / {job.targetCount}</b><b>DeepSeek 初筛 {job.evaluatedCount} / {job.autoEvaluateLimit}</b><b>推荐/观察 {job.recommendedCount}</b></div>
         {job.status==='PAUSED_AUTH'&&<div className='warning'><p>{foreign?'该任务属于其他运营电脑，请由创建该任务的浏览器继续':job.pauseReason}</p><button disabled={busy||foreign} title={foreign?'该任务属于其他运营电脑，请由创建该任务的浏览器继续':undefined} className='button primary' onClick={()=>void act(()=>sendBridge('MWEXT_RESUME_SOURCING_JOB',{jobId:job.id}))}>继续执行</button><button disabled={busy} className='button secondary' onClick={()=>void act(()=>api.finishSourcingCollection(job.id))}>直接对已收商品跑 AI 初筛</button></div>}
         {active.includes(job.status)&&<button disabled={busy} className='button secondary' onClick={()=>void act(async()=>{await api.cancelSourcingJob(job.id);await sendBridge('MWEXT_STOP_SOURCING_JOB',{jobId:job.id}).catch(()=>{})})}>停止并取消</button>}
         {job.error&&<p role='alert'>{job.error}</p>}
         <div className='log-box' aria-live='polite'>{job.logs.slice(-12).map((log,index)=><div key={index}>{new Date(log.at).toLocaleTimeString()} {log.message}</div>)}</div>
-        {detail?.items.slice(0,8).map(item=><div className='sourcing-preview-row' key={item.id}><b>{item.overallScore}分</b><span className={'badge tier-'+item.recommendationTier}>{item.recommendationTier}</span><div><b className='sourcing-preview-title' onClick={()=>onOpenItem?.(item.id)}>{item.title}</b><p>{item.aiReport?.recommendationNote}</p></div><span>¥{item.sourcePriceYuan??'—'}</span><div className='sourcing-preview-actions'><a className='button secondary' href={item.productUrl} target='_blank' rel='noreferrer'>原商品</a><button type='button' className='button secondary' onClick={()=>onOpenItem?.(item.id)}>查看详情</button></div></div>)}
+        {detail?.items.slice(0,8).map(item=><div className='sourcing-preview-row' key={item.id}><b>{item.overallScore}分</b><span className={'badge tier-'+item.recommendationTier}>{formatTier(item.recommendationTier)}</span><div><b className='sourcing-preview-title' onClick={()=>onOpenItem?.(item.id)}>{item.title}</b><p>{item.aiReport?.recommendationNote}</p></div><span>¥{item.sourcePriceYuan??'—'}</span><div className='sourcing-preview-actions'><a className='button secondary' href={item.productUrl} target='_blank' rel='noreferrer'>原商品</a><button type='button' className='button secondary' onClick={()=>onOpenItem?.(item.id)}>查看详情</button></div></div>)}
         <button className='button primary' onClick={()=>{onPoolUpdated();onClose()}}>刷新选品池查看全部</button>
       </section>}
     </section>

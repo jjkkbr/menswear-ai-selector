@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, exportItemsUrl } from '../api/client';
-import type { ItemQuery, SelectionItem } from '../api/client';
+import type { AuthUser, ItemQuery, SelectionItem } from '../api/client';
 import { build1688SearchUrl } from '../utils/sourcingLinks';
 import { formatPlatform, formatStatus, formatTier } from '../utils/labels';
 import AddItemModal from '../components/AddItemModal';
@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 
 type SelectionPoolPageProps = {
+  currentUser?:AuthUser;
   onOpenAutoSourcing?: () => void;
   refreshKey: number;
   approvedOnly?: boolean;
@@ -32,7 +33,16 @@ type SelectionPoolPageProps = {
 
 type AddItemTab = 'single' | 'csv' | 'json';
 
+const conflictMessage=(item:SelectionItem)=>{
+  const conflict=item.teamApprovedConflict;
+  if(!conflict||conflict.count<=0)return null;
+  return conflict.operators.length>0
+    ? `撞款提醒：团队内已有同事（${conflict.operators.join('、')}）采纳过同款`
+    : `撞款提醒：团队内已有 ${conflict.count} 位同事采纳过同款，上架前请核对避免重复铺货`;
+};
+
 export default function SelectionPoolPage({
+  currentUser,
   onOpenAutoSourcing,
   refreshKey,
   approvedOnly = false,
@@ -47,6 +57,7 @@ export default function SelectionPoolPage({
     pageSize: 24,
   });
   const [data, setData] = useState<Awaited<ReturnType<typeof api.items>> | null>(null);
+  const [operators,setOperators]=useState<AuthUser[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState(false);
@@ -72,6 +83,8 @@ export default function SelectionPoolPage({
   };
 
   useEffect(() => { if (externalSelectedId) setSelected(externalSelectedId); }, [externalSelectedId]);
+
+  useEffect(()=>{if(currentUser?.role!=='ADMIN'){setOperators([]);setQuery(current=>current.ownerUserId?{...current,ownerUserId:undefined,page:1}:current);return}let live=true;void api.users().then(result=>{if(live)setOperators(result.users.filter(user=>user.role==='OPERATOR'))}).catch(cause=>{if(live)setError(cause instanceof Error?cause.message:'运营账号加载失败')});return()=>{live=false}},[currentUser?.role]);
 
   useEffect(() => {
     void load();
@@ -206,6 +219,7 @@ export default function SelectionPoolPage({
             onChange={(e) => setQuery((current) => ({ ...current, q: e.target.value, page: 1 }))}
           />
         </div>
+        {currentUser?.role==='ADMIN'&&<select className="input" aria-label="按运营筛选" value={query.ownerUserId??''} onChange={event=>setQuery(current=>({...current,ownerUserId:event.target.value||undefined,page:1}))}><option value="">全部运营</option>{operators.map(operator=><option key={operator.id} value={operator.id}>{operator.displayName}</option>)}</select>}
         <select
           className="input"
           value={query.platform ?? ''}
@@ -358,6 +372,8 @@ export default function SelectionPoolPage({
                   {!approvedOnly&&<td><input type="checkbox" checked={selectedIds.includes(item.id)} onChange={()=>toggleSelect(item.id)} aria-label="select item"/></td>}
                   <td>
                     <b>{item.title}</b>
+                    {currentUser?.role==='ADMIN'&&<div className="owner-label">归属：{item.ownerName||'未知运营'}</div>}
+                    {conflictMessage(item)&&<div className="conflict-banner">{conflictMessage(item)}</div>}
                     <div className="muted">
                       {item.canonicalId} · {formatPlatform(item.platform)} · {item.shopName}
                     </div>
@@ -408,6 +424,7 @@ export default function SelectionPoolPage({
               onDetail={() => setSelected(item.id)}
               onDecide={(action) => void decide(item.id, action)}
               onReject={() => setRejectId(item.id)}
+              showOwner={currentUser?.role==='ADMIN'}
               onEval={() =>
                 void api
                   .evaluate(item.id, 'FLASH')
@@ -477,6 +494,7 @@ export default function SelectionPoolPage({
 function ItemCard({
   item,
   onDetail,
+  showOwner=false,
   checked,
   onToggleSelect,
   onDecide,
@@ -484,6 +502,7 @@ function ItemCard({
   onEval,
 }: {
   item: SelectionItem;
+  showOwner?:boolean;
   onDetail: () => void;
   checked?:boolean;
   onToggleSelect?:()=>void;
@@ -494,6 +513,7 @@ function ItemCard({
   const image = item.cachedImageFilename
     ? '/api/images/' + item.cachedImageFilename
     : item.imageUrl;
+  const conflict=conflictMessage(item);
 
   return (
     <article className={`item-card ${checked?'selected-card':''}`}>
@@ -518,6 +538,8 @@ function ItemCard({
           </b>
         </div>
         <h3 onClick={onDetail}>{item.title}</h3>
+        {showOwner&&<div className="owner-label">归属：{item.ownerName||'未知运营'}</div>}
+        {conflict&&<div className="conflict-banner">{conflict}</div>}
         <p className="muted">
           {item.shopName} · {item.category}
         </p>

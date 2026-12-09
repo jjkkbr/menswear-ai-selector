@@ -1,4 +1,5 @@
 import {DatabaseSync} from 'node:sqlite';import {mkdirSync,readFileSync} from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';import {config} from '../config.js';import {defaultRules,rulesSchema} from '@menswear/shared';
+import {ensureDefaultAdmin} from '../services/auth-service.js';
 export type DB=DatabaseSync;
 export function openDatabase(dbPath=config.dbPath){
   mkdirSync(path.dirname(dbPath),{recursive:true});
@@ -7,15 +8,17 @@ export function openDatabase(dbPath=config.dbPath){
     db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
     db.exec('BEGIN IMMEDIATE;');
     const schemaPath=path.join(path.dirname(fileURLToPath(import.meta.url)),'schema.sql');
-    // Migrate existing queues before schema.sql creates the index on client_id.
-    const existingJobs=db.prepare('PRAGMA table_info(sourcing_jobs)').all() as Array<{name:string}>;
-    const jobColumns=new Set(existingJobs.map(row=>row.name));
-    if(existingJobs.length&&!jobColumns.has('client_id'))db.exec('ALTER TABLE sourcing_jobs ADD COLUMN client_id TEXT');
-    if(existingJobs.length&&!jobColumns.has('operator_name'))db.exec("ALTER TABLE sourcing_jobs ADD COLUMN operator_name TEXT NOT NULL DEFAULT ''");
+    // Existing tables need the new columns before the schema creates their indexes.
+    for(const table of ['selection_items','sourcing_jobs','operator_decisions']){
+      const columns=new Set(db.prepare('PRAGMA table_info('+table+')').all().map(row=>row.name));
+      if(!columns.size)continue;
+      if(!columns.has('owner_user_id'))db.exec("ALTER TABLE "+table+" ADD COLUMN owner_user_id TEXT NOT NULL DEFAULT 'admin-default'");
+      if(table!=='selection_items'&&!columns.has('operator_name'))db.exec("ALTER TABLE "+table+" ADD COLUMN operator_name TEXT NOT NULL DEFAULT ''");
+      if(table==='sourcing_jobs'&&!columns.has('client_id'))db.exec('ALTER TABLE sourcing_jobs ADD COLUMN client_id TEXT');
+    }
     db.exec(readFileSync(schemaPath,'utf8'));
-    const decisionColumns=db.prepare('PRAGMA table_info(operator_decisions)').all() as Array<{name:string}>;
-    if(decisionColumns.length&&!decisionColumns.some(row=>row.name==='operator_name'))db.exec("ALTER TABLE operator_decisions ADD COLUMN operator_name TEXT NOT NULL DEFAULT ''");
     db.prepare('INSERT OR IGNORE INTO selection_rules(id,config_json,updated_at) VALUES(?,?,?)').run('default',JSON.stringify(defaultRules),new Date().toISOString());
+    ensureDefaultAdmin(db);
     db.exec('COMMIT;');
     return db;
   }catch(error){try{db.exec('ROLLBACK;')}catch{}db.close();throw error;}

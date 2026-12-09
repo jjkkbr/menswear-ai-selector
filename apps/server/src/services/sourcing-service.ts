@@ -10,7 +10,7 @@ import {defaultDifyConfigPath} from './dify-config.js';
 import {planSourcingKeywords,type SourcingKeywordPlan} from './sourcing-planner.js';
 
 export type SourcingJobStatus='QUEUED'|'COLLECTING'|'PAUSED_AUTH'|'EVALUATING'|'COMPLETED'|'CANCELLED'|'FAILED';
-export interface SourcingJobView {id:string;brief:string;platform:string;targetCount:number;autoEvaluateLimit:number;autoEvaluateDepth:'FLASH'|'PRO';status:SourcingJobStatus;plannerSource:string;plannerRationale:string;keywords:SourcingKeywordPlan[];currentKeywordIndex:number;capturedCount:number;importedItemIds:string[];evaluatedCount:number;evaluationFailedCount:number;recommendedCount:number;pauseReason:string|null;error:string|null;logs:{at:string;message:string}[];createdAt:string;updatedAt:string;completedAt:string|null;clientId:string|null;operatorName:string}
+export interface SourcingJobView {id:string;brief:string;platform:string;targetCount:number;autoEvaluateLimit:number;autoEvaluateDepth:'FLASH'|'PRO';status:SourcingJobStatus;plannerSource:string;plannerRationale:string;keywords:SourcingKeywordPlan[];currentKeywordIndex:number;capturedCount:number;importedItemIds:string[];evaluatedCount:number;evaluationFailedCount:number;recommendedCount:number;pauseReason:string|null;error:string|null;logs:{at:string;message:string}[];createdAt:string;updatedAt:string;completedAt:string|null;clientId:string|null;ownerUserId:string;operatorName:string}
 
 function parseJson(value:unknown,fallback:unknown){try{return JSON.parse(String(value??''))}catch{return fallback}}
 function view(row:any):SourcingJobView|null{
@@ -24,19 +24,19 @@ function view(row:any):SourcingJobView|null{
 }
 
 export const getSourcingJob=(db:DB,id:string)=>view(db.prepare('SELECT * FROM sourcing_jobs WHERE id=?').get(id));
-export function listSourcingJobs(db:DB,limit=20,clientId?:string){
-  const owner=clientId?.trim();
-  const rows=owner
-    ? db.prepare('SELECT * FROM sourcing_jobs WHERE client_id=? ORDER BY created_at DESC LIMIT ?').all(owner,limit)
-    : db.prepare('SELECT * FROM sourcing_jobs ORDER BY created_at DESC LIMIT ?').all(limit);
-  return rows.map(row=>view(row)!);
+export function listSourcingJobs(db:DB,limit=20,clientId?:string,ownerUserId?:string){
+  const clauses:string[]=[],values:string[]=[];
+  if(clientId?.trim()){clauses.push('client_id=?');values.push(clientId.trim())}
+  if(ownerUserId?.trim()){clauses.push('owner_user_id=?');values.push(ownerUserId.trim())}
+  const where=clauses.length?' WHERE '+clauses.join(' AND '):'';
+  return db.prepare('SELECT * FROM sourcing_jobs'+where+' ORDER BY created_at DESC LIMIT ?').all(...values,limit).map(row=>view(row)!);
 }
-export function getPendingSourcingJob(db:DB,clientId?:string){
-  const owner=clientId?.trim();
-  const row=owner
-    ? db.prepare("SELECT * FROM sourcing_jobs WHERE status='QUEUED' AND client_id=? ORDER BY created_at ASC LIMIT 1").get(owner)
-    : db.prepare("SELECT * FROM sourcing_jobs WHERE status='QUEUED' AND (client_id IS NULL OR client_id='') ORDER BY created_at ASC LIMIT 1").get();
-  return view(row);
+export function getPendingSourcingJob(db:DB,clientId?:string,ownerUserId?:string){
+  const clauses=["status='QUEUED'"],values:string[]=[];
+  if(clientId?.trim()){clauses.push('client_id=?');values.push(clientId.trim())}
+  else clauses.push("(client_id IS NULL OR client_id='')");
+  if(ownerUserId?.trim()){clauses.push('owner_user_id=?');values.push(ownerUserId.trim())}
+  return view(db.prepare('SELECT * FROM sourcing_jobs WHERE '+clauses.join(' AND ')+' ORDER BY created_at ASC LIMIT 1').get(...values));
 }
 
 function update(db:DB,id:string,fields:Record<string,any>,message:string){
@@ -47,11 +47,11 @@ function update(db:DB,id:string,fields:Record<string,any>,message:string){
   return getSourcingJob(db,id);
 }
 
-export async function createSourcingJob(db:DB,input:{brief:string;targetCount?:number;maxKeywords?:number;autoEvaluateLimit?:number;autoEvaluateDepth?:'FLASH'|'PRO';customKeywords?:string[];clientId?:string;operatorName?:string},aiConfigPath=defaultAiConfigPath(),difyConfigPath=defaultDifyConfigPath()){
+export async function createSourcingJob(db:DB,input:{brief:string;targetCount?:number;maxKeywords?:number;autoEvaluateLimit?:number;autoEvaluateDepth?:'FLASH'|'PRO';customKeywords?:string[];clientId?:string;operatorName?:string;ownerUserId?:string},aiConfigPath=defaultAiConfigPath(),difyConfigPath=defaultDifyConfigPath()){
   const p=await planSourcingKeywords(db,input,aiConfigPath,difyConfigPath);
   if(!p.keywords.length)throw Error('没有可用搜索词，请调整黑名单');
   const id=randomUUID(),at=new Date().toISOString(),clientId=input.clientId?.trim()||null,operatorName=input.operatorName?.trim()||'';
-  db.prepare('INSERT INTO sourcing_jobs(id,brief,target_count,auto_evaluate_limit,auto_evaluate_depth,planner_source,planner_rationale,keywords_json,logs_json,created_at,updated_at,client_id,operator_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,input.brief,input.targetCount??30,input.autoEvaluateLimit??12,input.autoEvaluateDepth??'FLASH',p.plannerSource,p.rationale,JSON.stringify(p.keywords),JSON.stringify([{at,message:'AI 搜索策略已生成：'+p.keywords.map(x=>x.keyword).join('、')}]),at,at,clientId,operatorName);
+  db.prepare('INSERT INTO sourcing_jobs(id,brief,target_count,auto_evaluate_limit,auto_evaluate_depth,planner_source,planner_rationale,keywords_json,logs_json,created_at,updated_at,client_id,operator_name,owner_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,input.brief,input.targetCount??30,input.autoEvaluateLimit??12,input.autoEvaluateDepth??'FLASH',p.plannerSource,p.rationale,JSON.stringify(p.keywords),JSON.stringify([{at,message:'AI 搜索策略已生成：'+p.keywords.map(x=>x.keyword).join('、')}]),at,at,clientId,operatorName,input.ownerUserId??'admin-default');
   return getSourcingJob(db,id)!;
 }
 
@@ -66,13 +66,13 @@ export function claimSourcingJob(db:DB,id:string,clientId?:string){
   return getSourcingJob(db,id);
 }
 
-export async function ingestSourcingBatch(db:DB,id:string,b:{keywordIndex?:number;keyword?:string;category?:string;items:unknown[]},imageDir=config.imageDir){let j=getSourcingJob(db,id);if(!j||j.status!=='COLLECTING')throw Error('任务不在采集状态');const repo=new SelectionRepo(db),itemIds:string[]=[];let importedCount=0,updatedCount=0,skippedCount=0;for(const raw of b.items){let item;try{const x=raw as any;item=normalizeImportItems([{...x,platform:'taobao',category:!x?.category||x.category==='男装'?b.category||'男装':x.category}])[0]!}catch{skippedCount++;continue}const cached=item.imageUrl?(await cacheRemoteImage(item.imageUrl,imageDir)).filename:null;j=getSourcingJob(db,id)!;if(j.status!=='COLLECTING'||new Set([...j.importedItemIds,...itemIds]).size>=j.targetCount)break;const result=repo.create(item,cached);result.updated?updatedCount++:importedCount++;itemIds.push(result.item!.id)}j=getSourcingJob(db,id)!;const ids=[...new Set([...j.importedItemIds,...itemIds])];return {job:update(db,id,{imported_item_ids_json:JSON.stringify(ids),captured_count:ids.length,...(j.status==='COLLECTING'?{current_keyword_index:Math.max(j.currentKeywordIndex,(b.keywordIndex??0)+1)}:{})},'采集 '+(b.keyword||'商品')+'：新增 '+importedCount+'，更新 '+updatedCount+'，跳过 '+skippedCount),importedCount,updatedCount,skippedCount,itemIds}}
+export async function ingestSourcingBatch(db:DB,id:string,b:{keywordIndex?:number;keyword?:string;category?:string;items:unknown[]},imageDir=config.imageDir){let j=getSourcingJob(db,id);if(!j||j.status!=='COLLECTING')throw Error('任务不在采集状态');const repo=new SelectionRepo(db),itemIds:string[]=[];let importedCount=0,updatedCount=0,skippedCount=0;for(const raw of b.items){let item;try{const x=raw as any;item=normalizeImportItems([{...x,platform:'taobao',category:!x?.category||x.category==='男装'?b.category||'男装':x.category}])[0]!}catch{skippedCount++;continue}const cached=item.imageUrl?(await cacheRemoteImage(item.imageUrl,imageDir)).filename:null;j=getSourcingJob(db,id)!;if(j.status!=='COLLECTING'||new Set([...j.importedItemIds,...itemIds]).size>=j.targetCount)break;const result=repo.create(item,cached,j.ownerUserId);result.updated?updatedCount++:importedCount++;itemIds.push(result.item!.id)}j=getSourcingJob(db,id)!;const ids=[...new Set([...j.importedItemIds,...itemIds])];return {job:update(db,id,{imported_item_ids_json:JSON.stringify(ids),captured_count:ids.length,...(j.status==='COLLECTING'?{current_keyword_index:Math.max(j.currentKeywordIndex,(b.keywordIndex??0)+1)}:{})},'采集 '+(b.keyword||'商品')+'：新增 '+importedCount+'，更新 '+updatedCount+'，跳过 '+skippedCount),importedCount,updatedCount,skippedCount,itemIds}}
 export function pauseSourcingJob(db:DB,id:string,reason:string,keywordIndex?:number){const j=getSourcingJob(db,id);if(!j)return null;if(j.status!=='COLLECTING')throw Error('任务不在采集状态');return update(db,id,{status:'PAUSED_AUTH',pause_reason:reason,...(keywordIndex===undefined?{}:{current_keyword_index:keywordIndex})},'遇到验证或登录拦截，已暂停：'+reason)}
 export function cancelSourcingJob(db:DB,id:string){const j=getSourcingJob(db,id);if(!j||['COMPLETED','CANCELLED'].includes(j.status))return j;return update(db,id,{status:'CANCELLED',completed_at:new Date().toISOString()},'任务已取消')}
 
 export async function runJobEvaluation(db:DB,id:string,imageDir=config.imageDir,aiConfigPath=defaultAiConfigPath(),difyConfigPath=defaultDifyConfigPath()){
   const j=getSourcingJob(db,id);if(!j||j.status!=='EVALUATING')return;
-  const repo=new SelectionRepo(db),items=()=>j.importedItemIds.map(x=>repo.get(x)).filter(x=>x!==null),recommended=()=>items().filter(x=>['GO','WATCH'].includes(x.recommendationTier)).length;
+  const repo=new SelectionRepo(db),items=()=>j.importedItemIds.map(x=>repo.get(x)).filter(x=>x!==null).filter(x=>x.ownerUserId===j.ownerUserId),recommended=()=>items().filter(x=>['GO','WATCH'].includes(x.recommendationTier)).length;
   const targets=items().filter(x=>!x.l1Result?.hardBlocked).sort((a,b)=>b.totalSales-a.totalSales||Number(!!b.cachedImageFilename)-Number(!!a.cachedImageFilename)).slice(0,j.autoEvaluateLimit);
   let evaluated=j.evaluatedCount,failed=j.evaluationFailedCount;const configured=(await resolveDeepseekRuntimeConfig(aiConfigPath)).configured;
   if(configured)for(const t of targets){if(getSourcingJob(db,id)?.status!=='EVALUATING')return;try{const res=await evaluateItem(db,t.id,j.autoEvaluateDepth,imageDir,aiConfigPath,difyConfigPath);if(['FLASH_DONE','PRO_DONE'].includes(res.item?.aiStatus??''))evaluated++;else failed++}catch{failed++}if(getSourcingJob(db,id)?.status!=='EVALUATING')return;update(db,id,{evaluated_count:evaluated,evaluation_failed_count:failed,recommended_count:recommended()},'AI 初筛进度：'+evaluated+' 成功，'+failed+' 失败')}

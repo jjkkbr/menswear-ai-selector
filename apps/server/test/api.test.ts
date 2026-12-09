@@ -8,7 +8,7 @@ import {cacheRemoteImage} from '../src/services/image-cache.js';
 import { resolveDeepseekRuntimeConfig } from '../src/services/ai-config.js';
 let root:string,db:DB,app:ReturnType<typeof buildApp>,imageDir:string,aiConfigPath:string;
 const item={platform:'taobao',productUrl:'https://item.taobao.com/item.htm?id=123456',title:'商务男装外套',shopName:'店铺',category:'外套',supplyPriceYuan:30,sevenDaySales:100,thirtyDaySales:500,totalSales:900,reviewCount:50,reviewFreshness:'RECENT'};
-beforeEach(async()=>{root=mkdtempSync(path.join(tmpdir(),'menswear-api-'));imageDir=path.join(root,'images');mkdirSync(imageDir);aiConfigPath=path.join(root,'ai-config.json');db=openDatabase(path.join(root,'db.sqlite'));app=buildApp({db,imageDir,aiConfigPath});await app.ready();});
+beforeEach(async()=>{root=mkdtempSync(path.join(tmpdir(),'menswear-api-'));imageDir=path.join(root,'images');mkdirSync(imageDir);aiConfigPath=path.join(root,'ai-config.json');db=openDatabase(path.join(root,'db.sqlite'));app=buildApp({requireAuth:false,db,imageDir,aiConfigPath});await app.ready();});
 afterEach(async()=>{vi.restoreAllMocks();delete process.env.DEEPSEEK_API_KEY;delete process.env.DEEPSEEK_API_KEY_FILE;await app.close();rmSync(root,{recursive:true,force:true});});
 test('health endpoint responds',async()=>{const r=await app.inject('/api/health');expect(r.statusCode).toBe(200);expect(r.json().ok).toBe(true);});
 test('creates item with calculated price and identity',async()=>{const r=await app.inject({method:'POST',url:'/api/items',payload:item});expect(r.statusCode).toBe(201);const v=r.json();expect(v.pricing.suggestedPddPriceYuan).toBe(118.4);expect(v.pricing.breakEvenRoi).toBeTypeOf('number');expect(v.canonicalId).toMatch(/^MSW-/);});

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "男装 AI 选品助手",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "淘宝/天猫搜索页、店铺页与详情页批量收品，及 1688 货源一键关联至男装 AI 选品中枢",
   "permissions": [
     "storage",

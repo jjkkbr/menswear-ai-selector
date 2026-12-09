@@ -2,8 +2,11 @@ export interface SourcingKeywordPlan {keyword:string;category:string;reason:stri
 export type SourcingJobStatus='QUEUED'|'COLLECTING'|'PAUSED_AUTH'|'EVALUATING'|'COMPLETED'|'CANCELLED'|'FAILED';
 export interface SourcingJob {id:string;brief:string;platform:string;targetCount:number;autoEvaluateLimit:number;autoEvaluateDepth:'FLASH'|'PRO';status:SourcingJobStatus;plannerSource:string;plannerRationale:string;keywords:SourcingKeywordPlan[];currentKeywordIndex:number;capturedCount:number;importedItemIds:string[];evaluatedCount:number;evaluationFailedCount:number;recommendedCount:number;pauseReason:string|null;error:string|null;logs:{at:string;message:string}[];createdAt:string;updatedAt:string;completedAt:string|null;clientId?:string|null;operatorName?:string}
 export interface SourcingJobDetail {job:SourcingJob;items:SelectionItem[]}
-import type { AiReport, ItemInput, ItemPatch, SelectionItem, SelectionRulesConfig } from '@menswear/shared';
-export type { AiReport, SelectionItem, SelectionRulesConfig };
+import type { AiReport, ItemInput, ItemPatch, SelectionItem as SharedSelectionItem, SelectionRulesConfig } from '@menswear/shared';
+export type { AiReport, SelectionRulesConfig };
+export type UserRole = 'ADMIN' | 'OPERATOR';
+export interface AuthUser { id:string; username:string; displayName:string; role:UserRole; disabled:boolean; createdAt:string; updatedAt:string; itemCount?:number }
+export interface SelectionItem extends SharedSelectionItem { ownerUserId?:string; ownerName?:string; teamApprovedConflict?:{count:number;operators:string[]}|null }
 export interface AiConfigPublic { configured:boolean; source:'runtime_key'|'runtime_file'|'env_key'|'env_file'|'none'; keyHint:string|null; apiKeyFile:string|null; flashModel:string; proModel:string; updatedAt?:string }
 export interface AiConfigTestResult { ok:boolean; status:number|null; message:string; availableModels?:string[]; testedSource:string; keyHint:string|null }
 export interface Health { ok:boolean; db?:string; aiConfigured:boolean; deepseekConfigured?:boolean; difyConfigured?:boolean; difyEnabled?:boolean; extensionVersion?:string; flashModel:string; proModel:string; models?:{flash:string;pro:string}; stats:{total:number}; aiSource?:AiConfigPublic['source']; keyHint?:string|null }
@@ -15,9 +18,15 @@ export interface ItemDetail { item: SelectionItem; snapshots: Array<{id:string;s
 export interface ItemList { items: SelectionItem[]; total:number; page:number; pageSize:number; summaryCounts:Record<string,number> }
 export interface Shop { id:string; platform:'taobao'|'pdd'|'douyin'; shopName:string; shopUrl:string; styleTags:string[]; enabled:boolean; notes:string }
 export interface DecisionMemory { approvedCount:number; rejectedCount:number; topApprovedTags:string[]; topRejectedTags:string[]; recentDecisions:Array<{action:string;reason_tags_json:string;note:string;created_at:string}> }
-export interface ItemQuery {platform?:string;status?:string;tier?:string;q?:string;sort?:string;page?:number;pageSize?:number}
+export interface ItemQuery {platform?:string;status?:string;tier?:string;q?:string;sort?:string;page?:number;pageSize?:number;ownerUserId?:string}
+export const authTokenStorageKey='mw_auth_token';
+export function getAuthToken(){try{return localStorage.getItem(authTokenStorageKey)}catch{return null}}
+export function setAuthToken(token:string|null){try{if(token)localStorage.setItem(authTokenStorageKey,token);else localStorage.removeItem(authTokenStorageKey)}catch{}}
+const unauthorizedListeners=new Set<()=>void>();
+export function onUnauthorized(listener:()=>void){unauthorizedListeners.add(listener);return()=>unauthorizedListeners.delete(listener)}
+export function setUnauthorizedHandler(listener:(()=>void)|null){unauthorizedListeners.clear();if(listener)unauthorizedListeners.add(listener)}
 const queryString=(params:object)=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value!==undefined&&value!==null&&value!=='')search.set(key,String(value));return search.toString()};
-async function request<T>(path:string,init?:RequestInit):Promise<T>{let res:Response;try{res=await fetch(path,{...init,headers:{...(init?.body?{'content-type':'application/json'}:{}),...init?.headers}})}catch(e){throw new Error(`无法连接选品服务：${e instanceof Error?e.message:'网络错误'}`)}if(!res.ok){let detail=`HTTP ${res.status}`;try{const body=await res.json() as {error?:string};detail=body.error||detail}catch{}throw new Error(`请求失败：${detail}`)}if(res.status===204)return undefined as T;return res.json() as Promise<T>}
+async function request<T>(path:string,init?:RequestInit):Promise<T>{let res:Response;const headers=new Headers(init?.headers);if(init?.body&&!headers.has('content-type'))headers.set('content-type','application/json');const token=getAuthToken();if(token)headers.set('Authorization','Bearer '+token);try{res=await fetch(path,{...init,credentials:'same-origin',headers})}catch(e){throw new Error(`无法连接选品服务：${e instanceof Error?e.message:'网络错误'}`)}if(res.status===401&&!path.startsWith('/api/auth/login')){setAuthToken(null);for(const listener of unauthorizedListeners)listener()}if(!res.ok){let detail=`HTTP ${res.status}`;try{const body=await res.json() as {error?:string};detail=body.error||detail}catch{}throw new Error(`请求失败：${detail}`)}if(res.status===204)return undefined as T;return res.json() as Promise<T>}
 const json=(body:unknown):RequestInit=>({method:'POST',body:JSON.stringify(body)});
 export const operatorNameStorageKey='menswear_operator_name';
 export function getOperatorName(){try{return localStorage.getItem(operatorNameStorageKey)?.trim().slice(0,50)||''}catch{return ''}}
@@ -26,6 +35,13 @@ const withOperator=(body:DecisionPayload)=>({...body,operatorName:body.operatorN
 export const exportItemsUrl=(params:ItemQuery & {format:'csv'|'json'})=>`/api/items/export?${queryString(params)}`;
 export const extensionDownloadUrl=(origin?:string)=>`/api/extension/download${origin?`?origin=${encodeURIComponent(origin)}`:''}`;
 export const api={
+ login:(username:string,password:string)=>request<{token:string;user:AuthUser}>('/api/auth/login',json({username,password})),
+ logout:()=>request<{ok:boolean}>('/api/auth/logout',json({})),
+ me:()=>request<{user:AuthUser}>('/api/auth/me'),
+ changePassword:(oldPassword:string,newPassword:string)=>request<{ok:boolean}>('/api/auth/change-password',json({oldPassword,newPassword})),
+ users:()=>request<{users:AuthUser[]}>('/api/users'),
+ createUser:(body:{username:string;displayName:string;password:string;role:UserRole})=>request<{user:AuthUser}>('/api/users',json(body)),
+ updateUser:(id:string,body:{displayName?:string;role?:UserRole;disabled?:boolean;resetPassword?:string})=>request<{user:AuthUser}>('/api/users/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify(body)}),
  sourcingJobs:(params:{clientId?:string;mineOnly?:boolean}={})=>request<{jobs:SourcingJob[]}>('/api/sourcing-jobs?'+queryString(params)), sourcingJob:(id:string)=>request<SourcingJobDetail>('/api/sourcing-jobs/'+encodeURIComponent(id)), createSourcingJob:(payload:{brief:string;targetCount?:number;maxKeywords?:number;autoEvaluateLimit?:number;autoEvaluateDepth?:'FLASH'|'PRO';customKeywords?:string[];clientId?:string;operatorName?:string})=>request<{job:SourcingJob}>('/api/sourcing-jobs',json(payload)), cancelSourcingJob:(id:string)=>request<{job:SourcingJob}>('/api/sourcing-jobs/'+encodeURIComponent(id)+'/cancel',json({})), finishSourcingCollection:(id:string)=>request<{job:SourcingJob;evaluating:boolean}>('/api/sourcing-jobs/'+encodeURIComponent(id)+'/finish-collection',json({})),
 
  health:()=>request<Health>('/api/health'),
@@ -49,7 +65,7 @@ export const api={
  decide:(id:string,body:DecisionPayload)=>request<SelectionItem>(`/api/items/${encodeURIComponent(id)}/decision`,json(withOperator(body))),
  addSource:(id:string,body:{platform:'taobao'|'pdd'|'douyin'|'1688';url:string;title?:string;priceYuan?:number|null;shopName?:string;note?:string})=>request<ItemDetail['sources'][number]>(`/api/items/${encodeURIComponent(id)}/sources`,json(body)),
  deleteSource:(id:string,sourceId:string)=>request<void>(`/api/items/${encodeURIComponent(id)}/sources/${encodeURIComponent(sourceId)}`,{method:'DELETE'}),
- memory:()=>request<DecisionMemory>('/api/decisions/memory'),
+ memory:(ownerUserId?:string)=>request<DecisionMemory>('/api/decisions/memory?'+queryString({ownerUserId})),
  shops:()=>request<Shop[]>('/api/shops'),createShop:(body:Omit<Shop,'id'>)=>request<Shop>('/api/shops',json(body)),patchShop:(id:string,body:Partial<Shop>)=>request<Shop>(`/api/shops/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(body),headers:{'content-type':'application/json'}}),deleteShop:(id:string)=>request<void>(`/api/shops/${encodeURIComponent(id)}`,{method:'DELETE'}),
  rules:()=>request<SelectionRulesConfig>('/api/rules'),saveRules:(body:SelectionRulesConfig)=>request<SelectionRulesConfig>('/api/rules',{method:'PUT',body:JSON.stringify(body),headers:{'content-type':'application/json'}}),
 };

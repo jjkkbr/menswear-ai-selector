@@ -17,7 +17,7 @@ const waitFor=async(predicate:()=>boolean|Promise<boolean>)=>{for(let i=0;i<100;
 beforeEach(async()=>{
   root=mkdtempSync(path.join(tmpdir(),'menswear-dify-'));imageDir=path.join(root,'images');mkdirSync(imageDir);
   aiPath=path.join(root,'ai-config.json');difyPath=path.join(root,'dify-config.json');
-  db=openDatabase(path.join(root,'db.sqlite'));app=buildApp({db,imageDir,aiConfigPath:aiPath,difyConfigPath:difyPath});await app.ready();
+  db=openDatabase(path.join(root,'db.sqlite'));app=buildApp({requireAuth:false,db,imageDir,aiConfigPath:aiPath,difyConfigPath:difyPath});await app.ready();
   delete process.env.DIFY_ENABLED;delete process.env.DIFY_API_BASE;delete process.env.DIFY_DATASET_ID;delete process.env.DIFY_DATASET_API_KEY;
 });
 afterEach(async()=>{vi.unstubAllGlobals();await app.close();rmSync(root,{recursive:true,force:true})});

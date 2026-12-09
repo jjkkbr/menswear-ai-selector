@@ -1,18 +1,19 @@
 import {useEffect,useRef,useState} from 'react';
-import {api,extensionDownloadUrl,getOperatorName,operatorNameStorageKey,type SourcingJob,type SourcingJobDetail} from '../api/client';
+import {api,extensionDownloadUrl,getOperatorName,operatorNameStorageKey,type AuthUser,type SourcingJob,type SourcingJobDetail} from '../api/client';
 import {sendBridge} from '../api/extension-bridge';
 import {formatTier} from '../utils/labels';
 
 const labels:Record<string,string>={QUEUED:'排队中',COLLECTING:'自动搜品中',PAUSED_AUTH:'等待人工验证',EVALUATING:'DeepSeek 看图初筛中',COMPLETED:'已完成',CANCELLED:'已取消',FAILED:'失败'};
 const active=['QUEUED','COLLECTING','PAUSED_AUTH','EVALUATING'];
 
-export default function AutoSourcingModal({open,onClose,onPoolUpdated,onOpenExtensionGuide,onOpenItem}:{open:boolean;onClose:()=>void;onPoolUpdated:()=>void;onOpenExtensionGuide?:()=>void;onOpenItem?:(itemId:string)=>void}){
+export default function AutoSourcingModal({open,onClose,onPoolUpdated,onOpenExtensionGuide,onOpenItem,currentUser}:{open:boolean;onClose:()=>void;onPoolUpdated:()=>void;onOpenExtensionGuide?:()=>void;onOpenItem?:(itemId:string)=>void;currentUser?:AuthUser}){
   const [brief,setBrief]=useState('寻找秋冬商务休闲男装夹克与针织外套，偏好基础百搭、高回头率、非大牌款');
   const [targetCount,setTarget]=useState(30),[autoEvaluateLimit,setLimit]=useState(12),[custom,setCustom]=useState('');
   const [version,setVersion]=useState(''),[extClientId,setExtClientId]=useState(''),[operatorName,setOperatorName]=useState(getOperatorName),[mineOnly,setMineOnly]=useState(false);
   const [extensionMeta,setExtensionMeta]=useState<Awaited<ReturnType<typeof api.extensionMeta>>|null>(null);
   const [jobs,setJobs]=useState<SourcingJob[]>([]),[id,setId]=useState(''),[detail,setDetail]=useState<SourcingJobDetail|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const notified=useRef(new Set<string>()),updated=useRef(onPoolUpdated);updated.current=onPoolUpdated;
+  useEffect(()=>{if(!currentUser)return;setOperatorName(currentUser.displayName);try{localStorage.setItem(operatorNameStorageKey,currentUser.displayName)}catch{}},[currentUser?.id,currentUser?.displayName]);
 
   useEffect(()=>{
     if(!open)return;
@@ -63,7 +64,7 @@ export default function AutoSourcingModal({open,onClose,onPoolUpdated,onOpenExte
     finally{setBusy(false)}
   };
   if(!open)return null;
-  const isolated=version.startsWith('0.4.')&&!!extClientId,legacy=version.startsWith('0.3.'),ready=isolated||legacy;
+  const isolated=(version.startsWith('0.4.')||version.startsWith('0.5.'))&&!!extClientId,legacy=version.startsWith('0.3.'),ready=isolated||legacy;
   const extensionOutdated=!!version&&!!extensionMeta?.available&&version!==extensionMeta.version;
   const visibleJobs=mineOnly&&extClientId?jobs.filter(task=>task.clientId===extClientId):jobs;
   const job=detail?.job.id===id&&(!mineOnly||!extClientId||detail.job.clientId===extClientId)?detail.job:undefined;

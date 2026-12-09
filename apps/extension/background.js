@@ -5,10 +5,14 @@ const state={running:false,paused:false,index:0,total:0,message:'待命',tabId:n
 const cfg=()=>MenswearExtConfig.getConfig();
 let sourcingState={running:false,jobId:null,paused:false,message:'待命',tabId:null};
 let sourcingTaskActive=false;
+let sourcingAuthRejected=false;
 
 async function api(endpoint,options={}){
   const c=await cfg();
-  const response=await fetch(c.apiBaseUrl+endpoint,{...options,headers:{'content-type':'application/json',...(options.headers||{})}});
+  const headers={'content-type':'application/json',...(options.headers||{})};
+  if(c.authToken)headers.Authorization='Bearer '+c.authToken;
+  const response=await fetch(c.apiBaseUrl+endpoint,{...options,credentials:'include',headers});
+  if(response.status===401){sourcingAuthRejected=true;const error=Error('登录已过期或未登录，请先在工作台登录账号');error.statusCode=401;throw error}
   if(!response.ok){const error=Error('请求失败 '+response.status);error.statusCode=response.status;throw error}
   return response.status===204?null:response.json();
 }
@@ -17,7 +21,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   (async()=>{
     try{
       const data=message.data||{};
-      if(sender.tab&&['EXT_GET_CLIENT_INFO','EXT_RUN_SOURCING_JOB','EXT_RESUME_SOURCING_JOB','EXT_STOP_SOURCING_JOB'].includes(message.type)){
+      if(sender.tab&&['EXT_GET_CLIENT_INFO','EXT_SYNC_AUTH','EXT_RUN_SOURCING_JOB','EXT_RESUME_SOURCING_JOB','EXT_STOP_SOURCING_JOB'].includes(message.type)){
         const {webBaseUrl}=await cfg();
         const origin=sender.url?new URL(sender.url).origin:'';
         const localWorkbench=['http://127.0.0.1:5173','http://localhost:5173'];
@@ -25,7 +29,8 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
       }
       let result;
       switch(message.type){
-        case'EXT_GET_CLIENT_INFO':{const c=await cfg();result={version:chrome.runtime.getManifest().version,clientId:c.clientId,operatorName:c.operatorName};break}
+        case'EXT_GET_CLIENT_INFO':{const c=await cfg();result={version:chrome.runtime.getManifest().version,clientId:c.clientId,operatorName:c.operatorName,authUser:c.authUser||null,hasAuth:Boolean(c.authToken)};break}
+        case'EXT_SYNC_AUTH':{const user=data.user||null,token=data.token||'';await MenswearExtConfig.saveConfig({authToken:token,authUser:user,...(user?.displayName?{operatorName:user.displayName}:{})});sourcingAuthRejected=!token;result={ok:true};break}
         case'EXT_GET_SOURCING_STATUS':result={...sourcingState};break;
         case'EXT_RUN_SOURCING_JOB':case'EXT_RESUME_SOURCING_JOB':
           if(!data.jobId)throw Error('缺少任务ID');
@@ -155,6 +160,6 @@ async function runSourcingJob(jobId){
 
 chrome.alarms.create('mwext_sourcing_poll',{periodInMinutes:0.5});
 chrome.alarms.onAlarm.addListener(async alarm=>{
-  if(alarm.name!=='mwext_sourcing_poll'||sourcingTaskActive)return;
-  try{const client=await cfg(),result=await api('/api/sourcing-jobs/pending?clientId='+encodeURIComponent(client.clientId));if(result?.job?.status==='QUEUED')void runSourcingJob(result.job.id)}catch{}
+  if(alarm.name!=='mwext_sourcing_poll'||sourcingTaskActive||sourcingAuthRejected)return;
+  try{const client=await cfg();if(!client.authToken)return;const result=await api('/api/sourcing-jobs/pending?clientId='+encodeURIComponent(client.clientId));if(result?.job?.status==='QUEUED')void runSourcingJob(result.job.id)}catch{}
 });

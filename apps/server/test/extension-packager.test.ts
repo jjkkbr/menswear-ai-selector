@@ -54,7 +54,7 @@ function readZip(buffer:Buffer){
 beforeEach(async()=>{
   root=mkdtempSync(path.join(tmpdir(),'menswear-extension-'));
   db=openDatabase(path.join(root,'db.sqlite'));
-  app=buildApp({db,extensionDir});
+  app=buildApp({requireAuth:false,db,extensionDir});
   await app.ready();
 });
 

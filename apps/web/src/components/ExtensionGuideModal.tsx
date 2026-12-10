@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {api,extensionDownloadUrl,type ExtensionMeta} from '../api/client';
-import {sendBridge} from '../api/extension-bridge';
+import {sendBridge,supportsPddDraftFill} from '../api/extension-bridge';
 export default function ExtensionGuideModal({open,onClose}:{open:boolean;onClose:()=>void}){
  const [meta,setMeta]=useState<ExtensionMeta|null>(null),[installedVersion,setInstalledVersion]=useState('');
  const origin=window.location.origin;
@@ -11,8 +11,10 @@ export default function ExtensionGuideModal({open,onClose}:{open:boolean;onClose
   <section className='modal wide' role='dialog' aria-modal='true' aria-label='插件批量收品安装说明'>
    <header className='modal-head'><div><span className='eyebrow'>浏览器扩展</span><h2>插件批量收品</h2></div><button className='icon-button' onClick={onClose}>×</button></header>
    <p>插件会在淘宝、天猫、1688 搜索页、商品详情页与店铺页提供收品入口。工作台地址：<code>{origin}</code></p>
+   <p>v0.7.0+ 支持拼多多商家后台（mms.pinduoduo.com）自动填表并保存草稿；不会自动提交或上架。</p>
    {installedVersion&&meta?.available&&installedVersion===meta.version&&<div className='inline-banner ok'>当前浏览器已安装最新版插件 v{meta.version}</div>}
    {isOutdated&&<div className='inline-banner bad'>检测到插件新版本 v{meta?.version}（当前浏览器为 v{installedVersion}）：请重新下载覆盖原解压目录，再到扩展管理页点「刷新」按钮即可同步更新！</div>}
+   {meta?.available&&!supportsPddDraftFill(meta.version)&&<div className='inline-banner'>拼多多草稿自动填表需要 v0.7.0 或更高版本。当前工作台提供 v{meta.version} 下载。</div>}
    {!installedVersion&&<div className='inline-banner'>未检测到当前浏览器已安装插件。</div>}
    {meta?.available?<a className='button primary' href={extensionDownloadUrl(origin)} download={meta.fileName}>一键下载最新版插件（v{meta.version} .zip）</a>:<div className='inline-banner bad'>服务器插件包暂不可用</div>}
    <p>下载包已自动内置当前网址 {origin}，解压后直接加载即可，无需手填地址。</p>

@@ -5,12 +5,35 @@ export interface ImageSearchItem {id:string;title:string;imageUrl?:string|null;c
 export interface ImageSearchResult {mode:'extension'|'fallback';version:string}
 export interface ImageSearchDependencies {bridge?:typeof sendBridge;openWindow?:typeof window.open}
 
-export function supports1688ImageSearch(version:string):boolean{
+function supportsExtensionMinor(version: string, minimumMinor: number): boolean {
   const match=version.match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/);
   if(!match)return false;
   const [,majorText,minorText]=match;
   const major=Number(majorText),minor=Number(minorText);
-  return major>0||(major===0&&minor>=6);
+  return major>0||(major===0&&minor>=minimumMinor);
+}
+
+export function supports1688ImageSearch(version: string): boolean {
+  return supportsExtensionMinor(version, 6);
+}
+
+export function supportsPddDraftFill(version: string): boolean {
+  return supportsExtensionMinor(version, 7);
+}
+
+export async function startPddDraftFill(draftId: string, dependencies: { bridge?: typeof sendBridge } = {}):
+  Promise<{ mode: 'not-installed' | 'needs-upgrade' | 'extension'; version: string }> {
+  const bridge = dependencies.bridge ?? sendBridge;
+  let version = '';
+  try {
+    const info = await bridge('MWEXT_PING');
+    if (typeof info?.version === 'string') version = info.version;
+  } catch {
+    return { mode: 'not-installed', version };
+  }
+  if (!supportsPddDraftFill(version)) return { mode: 'needs-upgrade', version };
+  await bridge('MWEXT_START_PDD_DRAFT', { draftId }, 15000);
+  return { mode: 'extension', version };
 }
 
 export async function start1688ImageSearch(item:ImageSearchItem,dependencies:ImageSearchDependencies={}):Promise<ImageSearchResult>{

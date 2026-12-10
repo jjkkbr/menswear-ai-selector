@@ -52,6 +52,48 @@ async function fetchImageDataUrl(imageUrl){
   return {imageDataUrl:'data:'+mimeType+';base64,'+bytesToBase64(bytes),mimeType};
 }
 
+const PDD_CATEGORY_URL='https://mms.pinduoduo.com/goods/category';
+const PDD_DRAFT_ID=/^[A-Za-z0-9-]+$/;
+const PDD_ASSET_ID=/^[A-Za-z0-9_-]+$/;
+const PDD_IMAGE_LIMIT=12*1024*1024;
+const PDD_IMAGE_HOST=/(^|\.)(alicdn\.com|1688\.com|tbcdn\.cn)$/;
+const PDD_MESSAGE_TYPES=['EXT_GET_PDD_DRAFT','EXT_FETCH_PDD_ASSET','EXT_COMPLETE_PDD_DRAFT','EXT_CLEAR_PDD_DRAFT','EXT_UPDATE_PDD_DRAFT_STATE'];
+function isValidPddDraftUrl(value){try{const url=new URL(value);return url.protocol==='https:'&&url.hostname==='mms.pinduoduo.com'&&!url.username&&!url.password}catch{return false}}
+async function fetchPddAssetData(data){
+  const current=await cfg(),active=current.activePddDraft;
+  if(!active)throw Error('当前没有待执行的拼多多草稿');
+  const headers={};let url,filename='image.jpg';
+  if(typeof data.draftId==='string'&&data.draftId&&typeof data.assetId==='string'&&data.assetId){
+    if(!PDD_DRAFT_ID.test(data.draftId)||!PDD_ASSET_ID.test(data.assetId))throw Error('拼多多素材标识无效');
+    if(active.draftId!==data.draftId)throw Error('拼多多草稿任务已更换');
+    url=current.apiBaseUrl.replace(/\/$/,'')+'/api/pdd-drafts/'+encodeURIComponent(data.draftId)+'/assets/'+encodeURIComponent(data.assetId);
+    if(current.authToken)headers.Authorization='Bearer '+current.authToken;
+  }else if(typeof data.imageUrl==='string'&&data.imageUrl.trim()){
+    const imageUrl=data.imageUrl.trim();
+    if(imageUrl.startsWith('/api/')){
+      if(!/^\/api\/images\/[A-Za-z0-9._-]+$/.test(imageUrl))throw Error('商品图片地址无效');
+      url=current.apiBaseUrl.replace(/\/$/,'')+imageUrl;if(current.authToken)headers.Authorization='Bearer '+current.authToken;
+    }else{
+      let image;try{image=new URL(imageUrl)}catch{throw Error('商品图片地址无效')}
+      if(image.protocol!=='https:'||image.username||image.password||image.port||!PDD_IMAGE_HOST.test(image.hostname))throw Error('商品图片来源不受支持');
+      url=image.href;filename=decodeURIComponent(image.pathname.split('/').pop()||'image.jpg');
+    }
+  }else throw Error('缺少拼多多素材地址');
+  const response=await fetch(url,{headers,credentials:headers.Authorization?'include':'omit',redirect:'error',signal:AbortSignal.timeout(12000)});
+  if(!response.ok){const error=Error('拼多多素材下载失败');error.statusCode=response.status;throw error}
+  const declaredLength=Number(response.headers?.get?.('content-length')||0);if(declaredLength>PDD_IMAGE_LIMIT)throw Error('拼多多素材超过 12 MB，无法自动上传');
+  const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.length>PDD_IMAGE_LIMIT)throw Error('拼多多素材超过 12 MB，无法自动上传');
+  const mimeType=(response.headers?.get?.('content-type')||'image/jpeg').split(';')[0].trim().toLowerCase();if(!/^image\/(jpeg|png|webp|gif)$/.test(mimeType))throw Error('拼多多素材格式不受支持');
+  const disposition=response.headers?.get?.('content-disposition')||'';const encodedName=disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];const plainName=disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  if(encodedName){try{filename=decodeURIComponent(encodedName)}catch{filename='image.jpg'}}else if(plainName)filename=plainName;
+  filename=String(filename).split(/[\\/]/).pop().replace(/[\r\n"\\]/g,'').slice(0,255)||'image.jpg';
+  return {ok:true,base64:bytesToBase64(bytes),mimeType,filename};
+}
+async function clearPddDraft(expected){
+  if(expected){const current=(await cfg()).activePddDraft;if(current?.draftId!==expected.draftId||current.savedAt!==expected.savedAt)return current}
+  await MenswearExtConfig.saveConfig({activePddDraft:null},undefined,expected);return null;
+}
+
 async function send1688ImageSearch(tabId,message){
   const tab=await chrome.tabs.get(tabId);
   if(!is1688SearchTab(tab))return;
@@ -87,6 +129,16 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   (async()=>{
     try{
       const data=message.data||{};
+      if(message.type==='EXT_START_PDD_DRAFT'){
+        if(!sender.tab)throw Error('请从工作台发起拼多多草稿任务');
+        const {webBaseUrl}=await cfg();const origin=sender.url?new URL(sender.url).origin:'';
+        const localWorkbench=['http://127.0.0.1:5173','http://localhost:5173'];
+        if(origin!==webBaseUrl&&!(localWorkbench.includes(origin)&&localWorkbench.includes(webBaseUrl)))throw Error('请从扩展中配置的工作台地址操作');
+      }
+      if(PDD_MESSAGE_TYPES.includes(message.type)){
+        let url;try{url=new URL(sender.url||'')}catch{}
+        if(!sender.tab||url?.protocol!=='https:'||url?.hostname!=='mms.pinduoduo.com')throw Error('该操作只能从拼多多商家后台发起');
+      }
       if(sender.tab&&['EXT_GET_CLIENT_INFO','EXT_SYNC_AUTH','EXT_RUN_SOURCING_JOB','EXT_RESUME_SOURCING_JOB','EXT_STOP_SOURCING_JOB','EXT_START_1688_IMAGE_SEARCH'].includes(message.type)){
         const {webBaseUrl}=await cfg();
         const origin=sender.url?new URL(sender.url).origin:'';
@@ -100,6 +152,39 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
       let result;
       switch(message.type){
         case'EXT_GET_CLIENT_INFO':{const c=await cfg();result={version:chrome.runtime.getManifest().version,clientId:c.clientId,operatorName:c.operatorName,authUser:c.authUser||null,hasAuth:Boolean(c.authToken)};break}
+        case'EXT_GET_PDD_DRAFT':{
+          const active=(await cfg()).activePddDraft;if(!active){result=null;break}
+          let draft;try{draft=await api('/api/pdd-drafts/'+encodeURIComponent(active.draftId))}catch(error){if(error?.statusCode===404){await clearPddDraft(active);result=null;break}throw error}
+          if(draft?.status!=='IN_PROGRESS'||draft.id!==active.draftId){await clearPddDraft(active);result=null;break}
+          result={state:active,draft};break;
+        }
+        case'EXT_UPDATE_PDD_DRAFT_STATE':{
+          const active=(await cfg()).activePddDraft;if(!active)throw Error('当前没有待执行的拼多多草稿');
+          if(data.draftId&&data.draftId!==active.draftId)throw Error('拼多多草稿任务已更换');
+          const updated={...active,paused:typeof data.paused==='boolean'?data.paused:active.paused,stepNote:typeof data.stepNote==='string'?data.stepNote.slice(0,500):active.stepNote};
+          await MenswearExtConfig.saveConfig({activePddDraft:updated},undefined,active);result=(await cfg()).activePddDraft;break;
+        }
+        case'EXT_FETCH_PDD_ASSET':result=await fetchPddAssetData(data);break;
+        case'EXT_COMPLETE_PDD_DRAFT':{
+          const active=(await cfg()).activePddDraft;if(!active||data.draftId!==active.draftId)throw Error('拼多多草稿任务已更换或不存在');
+          if(data.pddDraftUrl&&!isValidPddDraftUrl(data.pddDraftUrl))throw Error('草稿链接必须指向 https://mms.pinduoduo.com');
+          const body={status:data.status,pddDraftUrl:data.pddDraftUrl||undefined,error:data.error||undefined};
+          result=await api('/api/pdd-drafts/'+encodeURIComponent(active.draftId)+'/complete',{method:'POST',body:JSON.stringify(body)});await clearPddDraft(active);break;
+        }
+        case'EXT_CLEAR_PDD_DRAFT':{
+          const active=(await cfg()).activePddDraft;
+          if(!active){result=null;break}
+          if(data.draftId!==active.draftId)throw Error('拼多多草稿任务已更换或不存在');
+          if(data.cancelRemote===true){if(!PDD_DRAFT_ID.test(data.draftId))throw Error('拼多多草稿编号无效');result=await api('/api/pdd-drafts/'+encodeURIComponent(data.draftId)+'/complete',{method:'POST',body:JSON.stringify({status:'CANCELLED'})})}else result=null;
+          await clearPddDraft(active);break;
+        }
+        case'EXT_START_PDD_DRAFT':{
+          const draftId=typeof data.draftId==='string'?data.draftId.trim():'';if(!draftId||!PDD_DRAFT_ID.test(draftId))throw Error('拼多多草稿编号无效');
+          const draft=await api('/api/pdd-drafts/'+encodeURIComponent(draftId));if(draft?.id!==draftId||draft.status!=='IN_PROGRESS')throw Error('拼多多草稿不存在或已结束');
+          const active={draftId,itemId:draft.itemId,title:draft.title,savedAt:Date.now(),paused:false,stepNote:'已创建拼多多草稿任务'};await MenswearExtConfig.saveConfig({activePddDraft:active});
+          let tab;try{tab=await chrome.tabs.create({url:PDD_CATEGORY_URL,active:true})}catch(error){await clearPddDraft(active);throw error}
+          result={started:true,draftId,tabId:tab?.id??null};break;
+        }
         case'EXT_GET_1688_TARGET':{const c=await cfg();result=c.active1688Target||null;break}
         case'EXT_GET_1688_IMAGE_DATA':{
           if(!sender.tab)throw Error('该操作只能从 1688 页面发起');
@@ -129,7 +214,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
         case'EXT_SYNC_AUTH':{
           const user=data.user||null,token=data.token||'',current=await cfg();
           const accountChanged=!token||current.authUser?.id!==user?.id;
-          await MenswearExtConfig.saveConfig({authToken:token,authUser:user,...(user?.displayName?{operatorName:user.displayName}:{}),...(accountChanged?{active1688Target:null}:{})});
+          await MenswearExtConfig.saveConfig({authToken:token,authUser:user,...(user?.displayName?{operatorName:user.displayName}:{}),...(accountChanged?{active1688Target:null,activePddDraft:null}:{})});
           sourcingAuthRejected=!token;result={ok:true};break;
         }
         case'EXT_GET_SOURCING_STATUS':result={...sourcingState};break;

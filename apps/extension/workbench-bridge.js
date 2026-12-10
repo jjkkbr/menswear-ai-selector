@@ -15,7 +15,8 @@ window.addEventListener('message',async event=>{
       MWEXT_RESUME_SOURCING_JOB:'EXT_RESUME_SOURCING_JOB',
       MWEXT_STOP_SOURCING_JOB:'EXT_STOP_SOURCING_JOB',
       MWEXT_GET_SOURCING_STATUS:'EXT_GET_SOURCING_STATUS',
-      MWEXT_START_1688_IMAGE_SEARCH:'EXT_START_1688_IMAGE_SEARCH'
+      MWEXT_START_1688_IMAGE_SEARCH:'EXT_START_1688_IMAGE_SEARCH',
+      MWEXT_START_PDD_DRAFT:'EXT_START_PDD_DRAFT'
     };
     if(!types[type])return;
     const res=await chrome.runtime.sendMessage({type:types[type],data:payload});

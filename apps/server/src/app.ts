@@ -1,3 +1,5 @@
+import path from 'node:path';
+import * as pddDraft from './services/pdd-draft-service.js';
 import * as sourcing from './services/sourcing-service.js';
 import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
 import cors from '@fastify/cors';
@@ -49,8 +51,9 @@ const sourceView = (r: any) => ({ id: r.id, itemId: r.item_id, platform: r.platf
 const decisionWithOperatorSchema=z.object({action:z.enum(['APPROVED','WATCHLIST','REJECTED']),reasonTags:z.array(z.string().trim().min(1).max(100)).max(30),note:z.string().max(10000).default(''),operatorName:z.string().trim().max(50).optional()}).strict().refine(v=>v.action!=='REJECTED'||v.reasonTags.length>0,'拒绝时至少选择一个原因');
 const sortItems = (items: any[], sort: string) => items.sort(({ overallScore: a, totalSales: c, pricing: d, discoveredAt: f }, { overallScore: b, totalSales: e, pricing: g, discoveredAt: h }: any) => sort === 'score' ? b-a : sort === 'sales' ? e-c : sort === 'roi' ? (d.breakEvenRoi ?? Infinity)-(g.breakEvenRoi ?? Infinity) : h.localeCompare(f));
 function matches(i: any, q: any) { return (!q.platform || i.platform === q.platform) && (!q.status || i.status === q.status) && (!q.tier || i.recommendationTier === q.tier) && (!q.q || [i.title, i.shopName, i.category].join(' ').toLowerCase().includes(q.q.toLowerCase())); }
-export function buildApp(options: { db?: DB; imageDir?: string; aiConfigPath?: string; difyConfigPath?: string; extensionDir?: string; requireAuth?: boolean } = {}) {
- const db=options.db??openDatabase(), imageDir=options.imageDir??config.imageDir, aiConfigPath=options.aiConfigPath??defaultAiConfigPath(), difyConfigPath=options.difyConfigPath??(options.aiConfigPath?difyConfigPathForAiConfig(aiConfigPath):defaultDifyConfigPath(config.dbPath)), repo=new SelectionRepo(db), requireAuth=options.requireAuth??true, app=Fastify({logger:false,bodyLimit:10*1024*1024});
+export function buildApp(options: { db?: DB; imageDir?: string; draftAssetsDir?: string; aiConfigPath?: string; difyConfigPath?: string; extensionDir?: string; requireAuth?: boolean } = {}) {
+ const db=options.db??openDatabase(), imageDir=options.imageDir??config.imageDir, aiConfigPath=options.aiConfigPath??defaultAiConfigPath(), difyConfigPath=options.difyConfigPath??(options.aiConfigPath?difyConfigPathForAiConfig(aiConfigPath):defaultDifyConfigPath(config.dbPath)), repo=new SelectionRepo(db), requireAuth=options.requireAuth??true, app=Fastify({logger:false,bodyLimit:20*1024*1024});
+ const draftAssetsDir = options.draftAssetsDir ?? path.join(path.dirname(imageDir), 'draft-assets');
  app.decorateRequest('user',null);
  app.decorateRequest('sessionToken',null);
  app.addHook('onRequest',async(req,reply)=>{
@@ -76,6 +79,13 @@ export function buildApp(options: { db?: DB; imageDir?: string; aiConfigPath?: s
    if(!canAccess(req.user!,item.ownerUserId)){reply.code(403).send(itemAccessError);return null}
    return item;
  };
+ const draftAccess = (req: FastifyRequest, reply: FastifyReply, draftId: string) => {
+   const owner = pddDraft.getPddDraftOwner(db, draftId);
+   if (!owner) { reply.code(404).send({ error: '拼多多草稿不存在' }); return false; }
+   if (!canAccess(req.user!, owner)) { reply.code(403).send({ error: '无权查看或操作其他运营的拼多多草稿' }); return false; }
+   return true;
+ };
+ const withDraftSafety = <T extends object>(draft: T) => ({ ...draft, safetyNotice: pddDraft.PDD_DRAFT_SAFETY_NOTICE });
  const jobAccess=(req:FastifyRequest,reply:FastifyReply,id:string)=>{
    const job=sourcing.getSourcingJob(db,id);
    if(!job){reply.code(404).send({error:'任务不存在'});return null}
@@ -84,6 +94,44 @@ export function buildApp(options: { db?: DB; imageDir?: string; aiConfigPath?: s
  };
  app.register(cors,{credentials:true,origin:(origin,cb)=>{if(!origin)return cb(null,true);const allowed=new Set([config.corsOrigin,'http://127.0.0.1:5173','http://localhost:5173']);if(allowed.has(origin)||/^(chrome|edge)-extension:\/\//.test(origin))return cb(null,true);return cb(null,false);}});
  const err=(reply:any,e:any)=>reply.code(Number((e as any)?.statusCode)||400).send({error:e instanceof z.ZodError?e.issues.map(x=>x.message).join('; '):e instanceof Error?e.message:'Invalid request'});
+ app.post('/api/pdd-drafts', async (req, reply) => {
+   try {
+     const { itemId } = z.object({ itemId: z.string().min(1).max(100) }).parse(req.body);
+     const item = itemAccess(req, reply, itemId);
+     if (!item) return reply;
+     const draft = pddDraft.createPddDraft(db, item, item.ownerUserId, req.body, draftAssetsDir);
+     return reply.code(201).send(withDraftSafety(draft));
+   } catch (error) { return err(reply, error); }
+ });
+ app.get<{ Params: { id: string } }>('/api/pdd-drafts/:id', async (req, reply) => {
+   if (!draftAccess(req, reply, req.params.id)) return reply;
+   return withDraftSafety(pddDraft.getPddDraftDetail(db, req.params.id));
+ });
+ app.post<{ Params: { id: string } }>('/api/pdd-drafts/:id/assets', async (req, reply) => {
+   if (!draftAccess(req, reply, req.params.id)) return reply;
+   try {
+     return reply.code(201).send(pddDraft.addPddDraftAsset(db, req.params.id, req.body, draftAssetsDir));
+   } catch (error) { return err(reply, error); }
+ });
+ app.get<{ Params: { id: string; assetId: string } }>('/api/pdd-drafts/:id/assets/:assetId', async (req, reply) => {
+   const { id, assetId } = req.params;
+   if (!draftAccess(req, reply, id)) return reply;
+   try {
+     const asset = pddDraft.getPddDraftAssetFile(db, id, assetId, draftAssetsDir);
+     return reply.header('x-content-type-options', 'nosniff').type(asset.mimeType).send(createReadStream(asset.filePath));
+   } catch (error) { return err(reply, error); }
+ });
+ app.post<{ Params: { id: string } }>('/api/pdd-drafts/:id/complete', async (req, reply) => {
+   if (!draftAccess(req, reply, req.params.id)) return reply;
+   try {
+     return withDraftSafety(await pddDraft.completePddDraft(db, req.params.id, req.body, draftAssetsDir));
+   } catch (error) { return err(reply, error); }
+ });
+ app.post<{ Params: { id: string } }>('/api/items/:id/pdd-draft-copy', async (req, reply) => {
+   const item = itemAccess(req, reply, req.params.id);
+   if (!item) return reply;
+   return pddDraft.generatePddDraftCopy(db, item, aiConfigPath);
+ });
  app.post('/api/auth/login',async(req:any,reply)=>{try{const input=z.object({username:z.string().min(1),password:z.string().min(1)}).parse(req.body),result=loginUser(db,input.username,input.password);reply.header('cache-control','no-store').header('set-cookie',sessionCookie(result.token,2592000));return result}catch(e){return err(reply,e)}});
  app.post('/api/auth/logout',async(req:any,reply)=>{logoutSession(db,req.sessionToken);reply.header('set-cookie',sessionCookie('',0));return {ok:true}});
  app.get('/api/auth/me',async(req:any)=>({user:req.user}));

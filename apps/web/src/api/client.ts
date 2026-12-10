@@ -4,6 +4,24 @@ export interface SourcingJob {id:string;brief:string;platform:string;targetCount
 export interface SourcingJobDetail {job:SourcingJob;items:SelectionItem[]}
 import type { AiReport, ItemInput, ItemPatch, SelectionItem as SharedSelectionItem, SelectionRulesConfig } from '@menswear/shared';
 export type { AiReport, SelectionRulesConfig };
+import type { PddDraftAssetMeta, PddDraftColor, PddDraftRecord } from '@menswear/shared';
+export type { PddDraftAssetMeta, PddDraftAssetRole, PddDraftColor, PddDraftRecord, PddDraftStatus } from '@menswear/shared';
+
+export interface PddDraftPayload {
+  itemId: string;
+  title: string;
+  productCode?: string;
+  groupPriceYuan: number;
+  singlePriceYuan?: number;
+  marketPriceYuan?: number;
+  stock?: number;
+  colors?: PddDraftColor[];
+  sizes?: string[];
+  attributes?: Record<string, string>;
+  autoSaveDraft?: boolean;
+}
+export type PddDraftAssetPayload = Pick<PddDraftAssetMeta, 'role' | 'filename' | 'mimeType'>
+  & Partial<Pick<PddDraftAssetMeta, 'label' | 'sortOrder'>> & { base64: string };
 export type UserRole = 'ADMIN' | 'OPERATOR';
 export interface AuthUser { id:string; username:string; displayName:string; role:UserRole; disabled:boolean; createdAt:string; updatedAt:string; itemCount?:number }
 export interface SelectionItem extends SharedSelectionItem { ownerUserId?:string; ownerName?:string; teamApprovedConflict?:{count:number;operators:string[]}|null }
@@ -35,6 +53,14 @@ const withOperator=(body:DecisionPayload)=>({...body,operatorName:body.operatorN
 export const exportItemsUrl=(params:ItemQuery & {format:'csv'|'json'})=>`/api/items/export?${queryString(params)}`;
 export const extensionDownloadUrl=(origin?:string)=>`/api/extension/download${origin?`?origin=${encodeURIComponent(origin)}`:''}`;
 export const api={
+ generatePddDraftCopy:(itemId:string)=>request<{title:string;attributes:Record<string,string>;source:'deepseek'|'fallback'}>(
+   '/api/items/'+encodeURIComponent(itemId)+'/pdd-draft-copy',json({})),
+ pddDraft:(id:string)=>request<PddDraftRecord>('/api/pdd-drafts/'+encodeURIComponent(id)),
+ createPddDraft:(payload:PddDraftPayload)=>request<PddDraftRecord>('/api/pdd-drafts',json(payload)),
+ uploadPddDraftAsset:(draftId:string,payload:PddDraftAssetPayload)=>request<PddDraftAssetMeta>(
+   '/api/pdd-drafts/'+encodeURIComponent(draftId)+'/assets',json(payload)),
+ completePddDraft:(draftId:string,payload:{status:'FAILED'|'CANCELLED';error?:string})=>request<PddDraftRecord>(
+   '/api/pdd-drafts/'+encodeURIComponent(draftId)+'/complete',json(payload)),
  login:(username:string,password:string)=>request<{token:string;user:AuthUser}>('/api/auth/login',json({username,password})),
  logout:()=>request<{ok:boolean}>('/api/auth/logout',json({})),
  me:()=>request<{user:AuthUser}>('/api/auth/me'),

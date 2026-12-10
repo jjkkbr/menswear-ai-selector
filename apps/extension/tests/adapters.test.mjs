@@ -5,6 +5,7 @@ import vm from 'node:vm';
 const require=createRequire(import.meta.url);
 require('../adapters/taobao.js');const taobao=globalThis.TaobaoAdapter;
 require('../adapters/1688.js');const a1688=globalThis.Supply1688Adapter;
+require('../adapters/pdd.js');const pdd=globalThis.MenswearPddAdapter;
 
 test('numbers, image and date normalization',()=>{assert.equal(taobao.parseSalesCount('2万+人付款'),20000);assert.equal(taobao.parseSalesCount('1.5千'),1500);assert.equal(taobao.parseSalesCount('已售328'),328);assert.equal(taobao.parseSalesCount('300+'),300);assert.equal(taobao.parsePriceYuan('¥128.50'),128.5);assert.equal(taobao.parsePriceYuan('￥ 89'),89);assert.match(taobao.normalizeImageUrl('//img.alicdn.com/a_200x200.jpg'),/^https:/);assert.ok(taobao.normalizeDateText('昨天',new Date('2026-12-03T12:00:00Z')))});
 test('freshness and URL classification',()=>{assert.equal(taobao.classifyReviewFreshness(['昨天'],new Date('2026-12-03')), 'RECENT');assert.equal(taobao.isSearchPage('https://s.taobao.com/search?q=x'),true);assert.equal(taobao.isShopPage('https://shop.taobao.com/search.htm'),true);assert.equal(taobao.isProductPage('https://item.taobao.com/item.htm?id=1'),true);assert.match(taobao.buildShopPatrolUrl('https://shop.taobao.com/'),/search\.htm\?orderType=hotsell_desc/);assert.equal(a1688.isOfferPage('https://detail.1688.com/offer/2.html'),true);assert.equal(a1688.isSearchPage('https://s.1688.com/selloffer/'),true);assert.equal(a1688.detectCaptchaOrLogin({body:{innerText:'请登录'}},{hostname:'detail.1688.com'}).blocked,true);assert.equal(a1688.detectCaptchaOrLogin({body:{innerText:'正常'}},{hostname:'detail.1688.com'}).blocked,false);assert.equal(taobao.detectCaptchaOrLogin({body:{innerText:'请登录'}},{hostname:'item.taobao.com'}).blocked,true);assert.equal(taobao.detectCaptchaOrLogin({body:{innerText:'正常'}},{hostname:'item.taobao.com'}).blocked,false)});
@@ -53,7 +54,7 @@ test('extension assigns and preserves a stable client id',async()=>{
   assert.deepEqual({...((await restarted.MenswearExtConfig.getConfig()).active1688Target)},activeTarget);
   assert.equal(generated,1);
   const manifest=JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
-  assert.equal(manifest.version,'0.6.0');
+  assert.equal(manifest.version,'0.7.0');
 });
 
 
@@ -63,7 +64,7 @@ test('workbench auth sync is origin-checked and updates extension client info',a
   const backgroundSource=await readFile(new URL('../background.js',import.meta.url),'utf8');
   const saved={},listeners=[];
   const storage={local:{get:async defaults=>Object.fromEntries(Object.entries(defaults).map(([key,value])=>[key,saved[key]??value])),set:async value=>Object.assign(saved,value)}};
-  const chrome={storage,runtime:{onMessage:{addListener:fn=>listeners.push(fn)},getManifest:()=>({version:'0.6.0'}),sendMessage:async()=>({ok:true})},alarms:{create(){},onAlarm:{addListener(){}}}};
+  const chrome={storage,runtime:{onMessage:{addListener:fn=>listeners.push(fn)},getManifest:()=>({version:'0.7.0'}),sendMessage:async()=>({ok:true})},alarms:{create(){},onAlarm:{addListener(){}}}};
   const worker={chrome,URL,crypto:{randomUUID:()=> '12345678-abcd-ef01-2345-6789abcdef01'},fetch:async()=>({ok:true,status:200,json:async()=>({})}),importScripts(){}};
   vm.runInNewContext(configSource,worker);
   vm.runInNewContext(backgroundSource,worker);
@@ -78,7 +79,7 @@ test('workbench auth sync is origin-checked and updates extension client info',a
   assert.equal(info.ok,true);
   assert.equal(info.data.hasAuth,true);
   assert.deepEqual({...info.data.authUser},user);
-  assert.equal(info.data.version,'0.6.0');
+  assert.equal(info.data.version,'0.7.0');
 });
 
 
@@ -125,7 +126,7 @@ test('1688 image search persists its active target and enforces the workbench or
   const backgroundSource=await readFile(new URL('../background.js',import.meta.url),'utf8');
   const saved={},listeners=[],created=[],tabMessages=[],fetchCalls=[];
   const storage={local:{get:async defaults=>Object.fromEntries(Object.entries(defaults).map(([key,value])=>[key,saved[key]??value])),set:async value=>Object.assign(saved,value)}};
-  const chrome={storage,runtime:{onMessage:{addListener:listener=>listeners.push(listener)},getManifest:()=>({version:'0.6.0'}),sendMessage:async()=>({ok:true})},alarms:{create(){},onAlarm:{addListener(){}}},tabs:{create:async options=>{created.push(options);return {id:77,status:'complete'}},onUpdated:{addListener(){},removeListener(){}},get:async()=>({id:77,status:'complete',url:'https://s.1688.com/youyuan/index.htm'}),sendMessage:async(id,message)=>{tabMessages.push({id,message});return {ok:true}},update:async()=>{}},scripting:{insertCSS:async()=>{},executeScript:async()=>{}}};
+  const chrome={storage,runtime:{onMessage:{addListener:listener=>listeners.push(listener)},getManifest:()=>({version:'0.7.0'}),sendMessage:async()=>({ok:true})},alarms:{create(){},onAlarm:{addListener(){}}},tabs:{create:async options=>{created.push(options);return {id:77,status:'complete'}},onUpdated:{addListener(){},removeListener(){}},get:async()=>({id:77,status:'complete',url:'https://s.1688.com/youyuan/index.htm'}),sendMessage:async(id,message)=>{tabMessages.push({id,message});return {ok:true}},update:async()=>{}},scripting:{insertCSS:async()=>{},executeScript:async()=>{}}};
   const worker={chrome,URL,Date,AbortSignal,Uint8Array,btoa,crypto:{randomUUID:()=> '12345678-abcd-ef01-2345-6789abcdef01'},fetch:async(url,options={})=>{fetchCalls.push({url,options});return {ok:true,status:200,headers:{get:name=>name==='content-type'?'image/jpeg':null},arrayBuffer:async()=>Uint8Array.from([1,2,3]).buffer,json:async()=>({})}},setTimeout:(callback,delay)=>globalThis.setTimeout(callback,delay>=20000?delay:0),clearTimeout:globalThis.clearTimeout,importScripts(){}};
   vm.runInNewContext(configSource,worker);vm.runInNewContext(backgroundSource,worker);
   const send=(message,sender={tab:{id:1},url:'http://127.0.0.1:5173/'})=>new Promise(resolve=>listeners[0](message,sender,resolve));
@@ -154,7 +155,7 @@ test('1688 link returns updated pricing and clears the target unless retained',a
   const saved={},listeners=[],calls=[];
   const storage={local:{get:async defaults=>Object.fromEntries(Object.entries(defaults).map(([key,value])=>[key,saved[key]??value])),set:async value=>Object.assign(saved,value)}};
   const item={id:'item-2',pricing:{suggestedPddPriceYuan:118.4,netProfitBeforeAdsYuan:59.56,breakEvenRoi:1.99}};
-  const chrome={storage,runtime:{onMessage:{addListener:listener=>listeners.push(listener)},getManifest:()=>({version:'0.6.0'}),sendMessage:async()=>({ok:true})},alarms:{create(){},onAlarm:{addListener(){}}}};
+  const chrome={storage,runtime:{onMessage:{addListener:listener=>listeners.push(listener)},getManifest:()=>({version:'0.7.0'}),sendMessage:async()=>({ok:true})},alarms:{create(){},onAlarm:{addListener(){}}}};
   const worker={chrome,URL,Date,Uint8Array,crypto:{randomUUID:()=> '12345678-abcd-ef01-2345-6789abcdef01'},fetch:async(url,options)=>{calls.push({url,options});return {ok:true,status:201,json:async()=>item}},setTimeout,clearTimeout,importScripts(){}};
   vm.runInNewContext(configSource,worker);vm.runInNewContext(backgroundSource,worker);
   const send=message=>new Promise(resolve=>listeners[0](message,{},resolve));
@@ -173,4 +174,150 @@ test('1688 link returns updated pricing and clears the target unless retained',a
   const newer={itemId:'item-3',title:'另一款',savedAt:124};
   await Promise.all([worker.MenswearExtConfig.saveConfig({active1688Target:newer}),worker.MenswearExtConfig.saveConfig({active1688Target:null},target)]);
   assert.equal(saved.active1688Target.itemId,'item-3');
+});
+
+
+test('PDD manifest and workbench bridge expose draft filling on supported pages', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.version, '0.7.0');
+  assert.ok(manifest.host_permissions.includes('https://mms.pinduoduo.com/*'));
+  const script = manifest.content_scripts.find(entry => entry.matches.includes('https://mms.pinduoduo.com/goods/category*'));
+  assert.deepEqual(script.matches, ['https://mms.pinduoduo.com/goods/category*', 'https://mms.pinduoduo.com/goods/goods_add/*']);
+  assert.deepEqual(script.js, ['config.js', 'adapters/pdd.js', 'pdd-draft.js']);
+  const bridge = await readFile(new URL('../workbench-bridge.js', import.meta.url), 'utf8');
+  assert.ok(bridge.includes("MWEXT_START_PDD_DRAFT:'EXT_START_PDD_DRAFT'"));
+});
+
+test('PDD adapter classifies pages and explicit login or security interstitials', () => {
+  assert.equal(pdd.isStep1Page('https://mms.pinduoduo.com/goods/category?source=workbench'), true);
+  assert.equal(pdd.isStep2Page('https://mms.pinduoduo.com/goods/goods_add/index'), true);
+  assert.equal(pdd.isStep1Page('https://mms.pinduoduo.com/goods/goods_add/index'), false);
+  assert.equal(pdd.detectPddBlocked({ body: { innerText: '男士夹克 提交并上架' } }, { hostname: 'mms.pinduoduo.com', pathname: '/goods/goods_add/index' }).blocked, false);
+  assert.equal(pdd.detectPddBlocked({ body: { innerText: '账号密码登录' } }, { hostname: 'mms.pinduoduo.com', pathname: '/login' }).blocked, true);
+  assert.equal(pdd.detectPddBlocked({ body: { innerText: '安全验证' } }, { hostname: 'mms.pinduoduo.com', pathname: '/goods/category' }).blocked, true);
+});
+
+test('PDD save-draft guard rejects every submission or publish control', async () => {
+  const next = { tagName: 'BUTTON', id: 'bottomSubmitBtnId', disabled: false, textContent: '下一步', getAttribute: name => name === 'data-tracking-impr-viewid' ? 'confirm_publish_this_type_product' : null };
+  assert.equal(pdd.isSafeStep1NextButton(next), true);
+  assert.equal(pdd.isSafeStep1NextButton({ ...next, textContent: '提交并上架' }), false);
+  const button = ({ id = '', tracking = '', text = '', disabled = false } = {}) => ({ id, disabled, textContent: text, getAttribute: name => name === 'data-tracking-viewid' ? tracking : null });
+  assert.equal(pdd.isSafeSaveDraftButton(button({ tracking: 'save_draft', text: '保存草稿' })), true);
+  assert.equal(pdd.isSafeSaveDraftButton(null), false);
+  assert.equal(pdd.isSafeSaveDraftButton({ tagName: 'DIV', textContent: '保存草稿', getAttribute: () => 'save_draft' }), false);
+  assert.equal(pdd.isSafeSaveDraftButton(button({ text: '保存草稿' })), true);
+  for (const unsafe of [
+    button({ id: 'submit_button', tracking: 'save_draft', text: '保存草稿' }),
+    button({ tracking: 'submit_goods', text: '保存草稿' }),
+    button({ tracking: 'save_draft', text: '提交' }),
+    button({ tracking: 'save_draft', text: '立即上架' }),
+    button({ tracking: 'save_draft', text: '发布商品' }),
+    button({ tracking: 'save_draft', text: '确认发布' }),
+    button({ tracking: 'save_draft', text: '保存草稿', disabled: true }),
+    button({ text: '提交并上架' }),
+  ]) assert.equal(pdd.isSafeSaveDraftButton(unsafe), false);
+  const { readFile } = await import('node:fs/promises');
+  const engine = await readFile(new URL('../pdd-draft.js', import.meta.url), 'utf8');
+  assert.match(engine, /if\(!adapter\.isSafeSaveDraftButton\(button\)\)throw Error/);
+  assert.match(engine, /waitFor\(\(\)=>previewCount\(container\)>0,12000\)/);
+  assert.match(engine, /isSafeStep1NextButton\(next\)/);
+  assert.match(engine, /controls\.some\(control=>control\.id==='submit_button'/);
+  assert.match(engine, /data-tracking-viewid/);
+  assert.match(engine, /\[role=\"button\"\],input\[type=\"submit\"\]/);
+  assert.match(engine, /\[role=\"button\"\],input\[type=\"submit\"\]/);
+  assert.match(engine, /queryAll\(root\.document,'button'\)\.find\(candidate=>adapter\.isSafeSaveDraftButton\(candidate\)\)/);
+  assert.doesNotMatch(engine, /querySelector\(adapter\.SELECTORS\.step2\.submitButton\)/);
+  assert.doesNotMatch(engine, /submit_button[^;]*\.click\(/);
+});
+
+test('PDD price formatting and size match candidates are normalized', () => {
+  assert.equal(pdd.formatPriceYuan(12), '12.00');
+  assert.equal(pdd.formatPriceYuan('12.3'), '12.30');
+  assert.equal(pdd.formatPriceYuan(0.105), '0.11');
+  assert.ok(pdd.buildSizeMatchCandidates('M(90斤-115斤)').includes('M'));
+  assert.ok(pdd.buildSizeMatchCandidates('M(90斤-115斤)').includes('170/88A'));
+  assert.ok(pdd.buildSizeMatchCandidates('165/84A').includes('165/84A'));
+});
+
+test('PDD config normalizes, persists and clears active drafts on account change', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../config.js', import.meta.url), 'utf8');
+  const saved = {}, listeners = [];
+  const storage = { local: { get: async defaults => Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, saved[key] ?? value])), set: async value => Object.assign(saved, value) } };
+  const chrome = { storage, runtime: { onMessage: { addListener: fn => listeners.push(fn) }, getManifest: () => ({ version: '0.7.0' }), sendMessage: async () => ({ ok: true }) }, alarms: { create() {}, onAlarm: { addListener() {} } } };
+  const worker = { chrome, URL, Date, crypto: { randomUUID: () => '12345678-abcd-ef01-2345-6789abcdef01' }, fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }), importScripts() {} };
+  vm.runInNewContext(source, worker);
+  const active = { draftId: 'draft-1', itemId: 'item-1', title: '秋冬夹克', savedAt: 123, paused: false, stepNote: '开始' };
+  await worker.MenswearExtConfig.saveConfig({ activePddDraft: active });
+  assert.deepEqual({ ...(await worker.MenswearExtConfig.getConfig()).activePddDraft }, active);
+  const background = await readFile(new URL('../background.js', import.meta.url), 'utf8');
+  vm.runInNewContext(background, worker);
+  const send = (message, sender = { tab: { id: 1 }, url: 'http://127.0.0.1:5173/' }) => new Promise(resolve => listeners[0](message, sender, resolve));
+  await worker.MenswearExtConfig.saveConfig({ authToken: 'token', authUser: { id: 'operator-1' } });
+  const switched = await send({ type: 'EXT_SYNC_AUTH', data: { token: 'new-token', user: { id: 'operator-2' } } });
+  assert.equal(switched.ok, true);
+  assert.equal(saved.activePddDraft, null);
+});
+
+test('PDD background limits draft start and page messages to their trusted origins', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const configSource = await readFile(new URL('../config.js', import.meta.url), 'utf8');
+  const backgroundSource = await readFile(new URL('../background.js', import.meta.url), 'utf8');
+  const saved = {}, listeners = [], created = [], calls = [];
+  const storage = { local: { get: async defaults => Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, saved[key] ?? value])), set: async value => Object.assign(saved, value) } };
+  const draft = { id: 'draft-1', itemId: 'item-1', title: '秋冬夹克', status: 'IN_PROGRESS', assets: [], colors: [], sizes: [], attributes: {}, autoSaveDraft: false };
+  const chrome = { storage, runtime: { onMessage: { addListener: fn => listeners.push(fn) }, getManifest: () => ({ version: '0.7.0' }), sendMessage: async () => ({ ok: true }) }, alarms: { create() {}, onAlarm: { addListener() {} } }, tabs: { create: async options => { created.push(options); return { id: 55 }; } } };
+  const worker = { chrome, URL, Date, Uint8Array, btoa, AbortSignal, crypto: { randomUUID: () => '12345678-abcd-ef01-2345-6789abcdef01' }, fetch: async (url, options = {}) => { calls.push({ url, options }); if (url.endsWith('/assets/asset-1')) return { ok: true, status: 200, headers: { get: key => key === 'content-type' ? 'image/png' : null }, arrayBuffer: async () => Uint8Array.from([1, 2, 3]).buffer }; if (options.method === 'POST') return { ok: true, status: 200, json: async () => ({ ...draft, status: 'SAVED_DRAFT' }) }; return { ok: true, status: 200, headers: { get: () => null }, json: async () => draft }; }, importScripts() {} };
+  vm.runInNewContext(configSource, worker);
+  vm.runInNewContext(backgroundSource, worker);
+  const send = (message, sender = { tab: { id: 1 }, url: 'http://127.0.0.1:5173/' }) => new Promise(resolve => listeners[0](message, sender, resolve));
+  const started = await send({ type: 'EXT_START_PDD_DRAFT', data: { draftId: 'draft-1' } });
+  assert.equal(started.ok, true);
+  assert.equal(created[0].url, 'https://mms.pinduoduo.com/goods/category');
+  assert.equal(created[0].active, true);
+  assert.equal(saved.activePddDraft.draftId, 'draft-1');
+  const staleClear = await send({ type: 'EXT_CLEAR_PDD_DRAFT', data: { draftId: 'draft-old' } }, { tab: { id: 56 }, url: 'https://mms.pinduoduo.com/goods/goods_add/index' });
+  assert.equal(staleClear.ok, false);
+  assert.equal(saved.activePddDraft.draftId, 'draft-1');
+  assert.equal((await send({ type: 'EXT_GET_PDD_DRAFT' }, { tab: { id: 55 }, url: 'https://mms.pinduoduo.com/goods/category' })).data.draft.id, 'draft-1');
+  assert.equal((await send({ type: 'EXT_GET_PDD_DRAFT' }, { tab: { id: 2 }, url: 'https://evil.example/' })).ok, false);
+  assert.equal((await send({ type: 'EXT_FETCH_PDD_ASSET', data: { imageUrl: 'https://example.com/a.jpg' } }, { tab: { id: 2 }, url: 'https://evil.example/' })).ok, false);
+  assert.equal((await send({ type: 'EXT_COMPLETE_PDD_DRAFT', data: { draftId: 'draft-1', status: 'SAVED_DRAFT' } }, { tab: { id: 2 }, url: 'https://evil.example/' })).ok, false);
+  assert.equal((await send({ type: 'EXT_START_PDD_DRAFT', data: { draftId: '../bad' } })).ok, false);
+  const asset = await send({ type: 'EXT_FETCH_PDD_ASSET', data: { draftId: 'draft-1', assetId: 'asset-1' } }, { tab: { id: 55 }, url: 'https://mms.pinduoduo.com/goods/goods_add/index' });
+  assert.equal(asset.ok, true);
+  assert.equal(asset.data.base64, 'AQID');
+  const completed = await send({ type: 'EXT_COMPLETE_PDD_DRAFT', data: { draftId: 'draft-1', status: 'SAVED_DRAFT', pddDraftUrl: 'https://mms.pinduoduo.com/goods/goods_add/index' } }, { tab: { id: 55 }, url: 'https://mms.pinduoduo.com/goods/goods_add/index' });
+  assert.equal(completed.ok, true);
+  assert.equal(saved.activePddDraft, null);
+  const startFromPdd = await send({ type: 'EXT_START_PDD_DRAFT', data: { draftId: 'draft-1' } }, { tab: { id: 55 }, url: 'https://mms.pinduoduo.com/goods/category' });
+  assert.equal(startFromPdd.ok, false);
+  const pddFromWorkbench = await send({ type: 'EXT_UPDATE_PDD_DRAFT_STATE', data: { paused: true } });
+  assert.equal(pddFromWorkbench.ok, false);
+  assert.ok(calls.length >= 3);
+});
+
+test('PDD completion preserves a newer active task and tab-open failure clears only its own task', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const configSource = await readFile(new URL('../config.js', import.meta.url), 'utf8');
+  const backgroundSource = await readFile(new URL('../background.js', import.meta.url), 'utf8');
+  const saved = {}, listeners = [];
+  const storage = { local: { get: async defaults => Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, saved[key] ?? value])), set: async value => Object.assign(saved, value) } };
+  const draft = { id: 'draft-1', itemId: 'item-1', title: '旧草稿', status: 'IN_PROGRESS' };
+  const chrome = { storage, runtime: { onMessage: { addListener: fn => listeners.push(fn) }, getManifest: () => ({ version: '0.7.0' }), sendMessage: async () => ({ ok: true }) }, alarms: { create() {}, onAlarm: { addListener() {} } }, tabs: { create: async () => { saved.activePddDraft = { draftId: 'draft-new', itemId: 'item-new', title: '新草稿', savedAt: 456, paused: false, stepNote: '' }; throw Error('tab creation failed'); } } };
+  let replaceOnComplete = false;
+  const worker = { chrome, URL, Date, Uint8Array, btoa, AbortSignal, crypto: { randomUUID: () => '12345678-abcd-ef01-2345-6789abcdef01' }, fetch: async (url, options = {}) => { if (options.method === 'POST' && replaceOnComplete) saved.activePddDraft = { draftId: 'draft-new', itemId: 'item-new', title: '新草稿', savedAt: 456, paused: false, stepNote: '' }; return { ok: true, status: 200, json: async () => ({ ...draft, status: options.method === 'POST' ? 'SAVED_DRAFT' : 'IN_PROGRESS' }) }; }, importScripts() {} };
+  vm.runInNewContext(configSource, worker);
+  vm.runInNewContext(backgroundSource, worker);
+  const send = (message, sender = { tab: { id: 1 }, url: 'http://127.0.0.1:5173/' }) => new Promise(resolve => listeners[0](message, sender, resolve));
+  await worker.MenswearExtConfig.saveConfig({ activePddDraft: { draftId: 'draft-1', itemId: 'item-1', title: '旧草稿', savedAt: 123, paused: false, stepNote: '' } });
+  replaceOnComplete = true;
+  const completed = await send({ type: 'EXT_COMPLETE_PDD_DRAFT', data: { draftId: 'draft-1', status: 'SAVED_DRAFT' } }, { tab: { id: 7 }, url: 'https://mms.pinduoduo.com/goods/goods_add/index' });
+  assert.equal(completed.ok, true);
+  assert.equal(saved.activePddDraft.draftId, 'draft-new');
+  replaceOnComplete = false;
+  const failedStart = await send({ type: 'EXT_START_PDD_DRAFT', data: { draftId: 'draft-1' } });
+  assert.equal(failedStart.ok, false);
+  assert.equal(saved.activePddDraft.draftId, 'draft-new');
 });

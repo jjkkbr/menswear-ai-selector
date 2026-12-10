@@ -17,6 +17,14 @@ export function openDatabase(dbPath=config.dbPath){
       if(table==='sourcing_jobs'&&!columns.has('client_id'))db.exec('ALTER TABLE sourcing_jobs ADD COLUMN client_id TEXT');
     }
     db.exec(readFileSync(schemaPath,'utf8'));
+    const itemColumns = new Set(db.prepare('PRAGMA table_info(selection_items)').all().map(row => row.name));
+    if (!itemColumns.has('pdd_draft_status')) db.exec("ALTER TABLE selection_items ADD COLUMN pdd_draft_status TEXT NOT NULL DEFAULT 'NONE'");
+    if (!itemColumns.has('pdd_draft_url')) db.exec('ALTER TABLE selection_items ADD COLUMN pdd_draft_url TEXT');
+    if (!itemColumns.has('pdd_draft_saved_at')) db.exec('ALTER TABLE selection_items ADD COLUMN pdd_draft_saved_at TEXT');
+    const draftColumns = db.prepare('PRAGMA table_info(pdd_drafts)').all();
+    if (!draftColumns.some(column => column.name === 'product_code')) {
+      db.exec("ALTER TABLE pdd_drafts ADD COLUMN product_code TEXT NOT NULL DEFAULT ''");
+    }
     db.prepare('INSERT OR IGNORE INTO selection_rules(id,config_json,updated_at) VALUES(?,?,?)').run('default',JSON.stringify(defaultRules),new Date().toISOString());
     ensureDefaultAdmin(db);
     db.exec('COMMIT;');

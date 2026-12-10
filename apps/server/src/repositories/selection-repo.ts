@@ -20,6 +20,9 @@ export function itemView(row: any) {
     l1Result: decode(row.l1_result_json, {}), aiReport: decode(row.ai_report_json, null), aiStatus: row.ai_status,
     aiError: row.ai_error, overallScore: row.overall_score, recommendationTier: row.recommendation_tier,
     ownerUserId: row.owner_user_id ?? 'admin-default', ownerName: row.owner_name ?? undefined, teamApprovedConflict: null as {count:number;operators:string[]}|null,
+    pddDraftStatus: row.pdd_draft_status ?? 'NONE',
+    pddDraftUrl: row.pdd_draft_url ?? null,
+    pddDraftSavedAt: row.pdd_draft_saved_at ?? null,
     status: row.status, notes: row.notes, discoveredAt: row.discovered_at, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }

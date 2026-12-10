@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "男装 AI 选品助手",
-  "version": "0.6.0",
-  "description": "淘宝/天猫搜索页、店铺页与详情页批量收品，及 1688 货源一键关联至男装 AI 选品中枢",
+  "version": "0.7.0",
+  "description": "淘宝/天猫搜索页、店铺页与详情页批量收品、1688 货源一键关联至男装 AI 选品中枢，以及拼多多商家后台自动填表存草稿",
   "permissions": [
     "storage",
     "tabs",
@@ -22,7 +22,8 @@
     "https://*.1688.com/*",
     "https://*.tmall.hk/*",
     "https://*.alicdn.com/*",
-    "https://*.tbcdn.cn/*"
+    "https://*.tbcdn.cn/*",
+    "https://mms.pinduoduo.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -59,6 +60,21 @@
         "workbench-bridge.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://mms.pinduoduo.com/goods/category*",
+        "https://mms.pinduoduo.com/goods/goods_add/*"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "js": [
+        "config.js",
+        "adapters/pdd.js",
+        "pdd-draft.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }

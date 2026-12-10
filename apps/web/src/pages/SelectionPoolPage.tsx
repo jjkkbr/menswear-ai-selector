@@ -1,3 +1,5 @@
+import PddDraftModal from '../components/PddDraftModal';
+import { PddDraftBadge, PddDraftButton } from '../components/PddDraftStatus';
 import { useEffect, useState } from 'react';
 import { api, exportItemsUrl } from '../api/client';
 import type { AuthUser, ItemQuery, SelectionItem } from '../api/client';
@@ -64,6 +66,7 @@ export default function SelectionPoolPage({
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState(false);
   const [initialTab, setInitialTab] = useState<AddItemTab>('single');
+  const [draftItem, setDraftItem] = useState<SelectionItem | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [view, setView] = useState<'cards' | 'table'>('cards');
   const [rejectId, setRejectId] = useState<string | null>(null);
@@ -396,6 +399,7 @@ export default function SelectionPoolPage({
                   {!approvedOnly&&<td><input type="checkbox" checked={selectedIds.includes(item.id)} onChange={()=>toggleSelect(item.id)} aria-label="select item"/></td>}
                   <td>
                     <b>{item.title}</b>
+                    <PddDraftBadge item={item} />
                     {currentUser?.role==='ADMIN'&&<div className="owner-label">归属：{item.ownerName||'未知运营'}</div>}
                     {conflictMessage(item)&&<div className="conflict-banner">{conflictMessage(item)}</div>}
                     <div className="muted">
@@ -429,6 +433,7 @@ export default function SelectionPoolPage({
                   </td>
                   <td>
                     <div className="table-image-search-actions">
+                      {item.status === 'APPROVED' && <PddDraftButton onClick={() => setDraftItem(item)} />}
                       <button className="button secondary image-search-button" onClick={()=>void run1688ImageSearch(item)}><Camera size={14}/>1688 以图搜同款</button>
                       <a className="link-text-btn" href={build1688SearchUrl(item.title)} target="_blank" rel="noreferrer">标题搜 1688</a>
                       <button className="button secondary" onClick={() => setSelected(item.id)}>详情</button>
@@ -445,6 +450,7 @@ export default function SelectionPoolPage({
             <ItemCard
               key={item.id}
               item={item}
+              onOpenPddDraft={() => setDraftItem(item)}
               checked={selectedIds.includes(item.id)}
               onToggleSelect={()=>toggleSelect(item.id)}
               onDetail={() => setSelected(item.id)}
@@ -503,8 +509,11 @@ export default function SelectionPoolPage({
           onChanged={() => void load()}
           onImageSearch={item=>void run1688ImageSearch(item)}
           imageSearchBanner={imageSearchBanner}
+          onOpenExtensionGuide={onOpenExtensionGuide}
         />
       )}
+      {draftItem && <PddDraftModal item={draftItem} open onClose={() => setDraftItem(null)}
+        onStarted={() => void load()} onOpenExtensionGuide={onOpenExtensionGuide} />}
       {batchRejectOpen&&<RejectReasonModal itemIds={selectedIds} onClose={()=>setBatchRejectOpen(false)} onSaved={()=>{setBatchRejectOpen(false);setSelectedIds([]);void load();}}/>}
       {rejectId && (
         <RejectReasonModal
@@ -524,6 +533,7 @@ function ItemCard({
   item,
   onDetail,
   onImageSearch,
+  onOpenPddDraft,
   showOwner=false,
   checked,
   onToggleSelect,
@@ -535,6 +545,7 @@ function ItemCard({
   showOwner?:boolean;
   onDetail: () => void;
   onImageSearch:()=>void;
+  onOpenPddDraft: () => void;
   checked?:boolean;
   onToggleSelect?:()=>void;
   onDecide: (action: 'APPROVED' | 'WATCHLIST') => void;
@@ -610,6 +621,10 @@ function ItemCard({
         {item.aiReport && (
           <div className="muted line-clamp">{item.aiReport.pddListingAngles.join(' · ')}</div>
         )}
+        <div className="pdd-actions">
+          <PddDraftBadge item={item} />
+          {item.status === 'APPROVED' && <PddDraftButton onClick={onOpenPddDraft} />}
+        </div>
         <div className="quick-actions">
           <button title="采纳" onClick={() => onDecide('APPROVED')}>
             <Check size={15} />

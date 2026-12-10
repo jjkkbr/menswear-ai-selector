@@ -21,6 +21,9 @@ export function openDatabase(dbPath=config.dbPath){
     if (!itemColumns.has('pdd_draft_status')) db.exec("ALTER TABLE selection_items ADD COLUMN pdd_draft_status TEXT NOT NULL DEFAULT 'NONE'");
     if (!itemColumns.has('pdd_draft_url')) db.exec('ALTER TABLE selection_items ADD COLUMN pdd_draft_url TEXT');
     if (!itemColumns.has('pdd_draft_saved_at')) db.exec('ALTER TABLE selection_items ADD COLUMN pdd_draft_saved_at TEXT');
+    for (const column of ['hutuo_draft_id', 'hutuo_external_id', 'hutuo_product_id', 'hutuo_product_no', 'hutuo_pushed_at']) {
+      if (!itemColumns.has(column)) db.exec('ALTER TABLE selection_items ADD COLUMN ' + column + ' TEXT');
+    }
     const draftColumns = db.prepare('PRAGMA table_info(pdd_drafts)').all();
     if (!draftColumns.some(column => column.name === 'product_code')) {
       db.exec("ALTER TABLE pdd_drafts ADD COLUMN product_code TEXT NOT NULL DEFAULT ''");

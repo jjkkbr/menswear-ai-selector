@@ -23,6 +23,11 @@ export function itemView(row: any) {
     pddDraftStatus: row.pdd_draft_status ?? 'NONE',
     pddDraftUrl: row.pdd_draft_url ?? null,
     pddDraftSavedAt: row.pdd_draft_saved_at ?? null,
+    hutuoDraftId: row.hutuo_draft_id ?? null,
+    hutuoExternalId: row.hutuo_external_id ?? null,
+    hutuoProductId: row.hutuo_product_id ?? null,
+    hutuoProductNo: row.hutuo_product_no ?? null,
+    hutuoPushedAt: row.hutuo_pushed_at ?? null,
     status: row.status, notes: row.notes, discoveredAt: row.discovered_at, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }

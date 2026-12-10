@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { api, type AuthUser, type DecisionMemory, type SelectionItem } from '../api/client';
 import PddDraftModal from '../components/PddDraftModal';
-import { PddDraftButton, PddDraftBadge } from '../components/PddDraftStatus';
+import HutuoDraftModal from '../components/HutuoDraftModal';
+import { HutuoDraftBadge, HutuoDraftButton, PddDraftButton, PddDraftBadge } from '../components/PddDraftStatus';
 
 type Props = { refreshKey: number; currentUser?: AuthUser; onOpenExtensionGuide?: () => void };
 
@@ -11,6 +12,7 @@ export default function ApprovedQueuePage({ refreshKey, currentUser, onOpenExten
   const [memory, setMemory] = useState<DecisionMemory | null>(null);
   const [error, setError] = useState('');
   const [draftItem, setDraftItem] = useState<SelectionItem | null>(null);
+  const [hutuoItem, setHutuoItem] = useState<SelectionItem | null>(null);
 
   const load = async () => {
     try {
@@ -41,7 +43,7 @@ export default function ApprovedQueuePage({ refreshKey, currentUser, onOpenExten
       <table>
         <thead><tr><th>商品 / 编号</th><th>来源与货源</th><th>定价</th><th>投流空间</th><th>AI 上品要点 / 避坑</th><th>操作</th></tr></thead>
         <tbody>{items.map(item => <tr key={item.id}>
-          <td><b>{item.title}</b><div className="muted">{item.canonicalId}</div><PddDraftBadge item={item} /></td>
+          <td><b>{item.title}</b><div className="muted">{item.canonicalId}</div><PddDraftBadge item={item} /> <HutuoDraftBadge item={item} /></td>
           <td><a href={item.productUrl} target="_blank" rel="noreferrer">原商品 <ExternalLink size={12} /></a><br />
             {item.supplyUrl1688 && <a href={item.supplyUrl1688} target="_blank" rel="noreferrer">1688货源</a>}</td>
           <td>供货 ¥{item.supplyPriceYuan ?? '—'}<br />目标 ¥{item.targetPddPriceYuan ?? item.pricing.suggestedPddPriceYuan ?? '—'}</td>
@@ -49,6 +51,7 @@ export default function ApprovedQueuePage({ refreshKey, currentUser, onOpenExten
           <td>{item.aiReport?.pddListingAngles.join('、') || '—'}<div className="muted">避坑：{item.aiReport?.painPoints.join('、') || '—'}</div></td>
           <td><div className="pdd-actions">
             <PddDraftButton onClick={() => setDraftItem(item)} />
+            <HutuoDraftButton onClick={() => setHutuoItem(item)} />
             <button className="button secondary" onClick={() => void removeFromQueue(item.id)}>移出待上品</button>
           </div></td>
         </tr>)}</tbody>
@@ -58,5 +61,6 @@ export default function ApprovedQueuePage({ refreshKey, currentUser, onOpenExten
     <p className="muted">{currentUser?.role === 'ADMIN' ? '团队' : '个人'}偏好记忆：累计采纳 {memory?.approvedCount ?? 0} · 驳回 {memory?.rejectedCount ?? 0}。上品卖点与避坑建议由已完成的 AI 评估生成。</p>
     {draftItem && <PddDraftModal item={draftItem} open onClose={() => setDraftItem(null)}
       onStarted={() => void load()} onOpenExtensionGuide={onOpenExtensionGuide} />}
+    {hutuoItem && <HutuoDraftModal item={hutuoItem} open onClose={() => setHutuoItem(null)} onPushed={() => void load()} />}
   </>;
 }

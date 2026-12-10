@@ -1,4 +1,4 @@
-import { ExternalLink, Package } from 'lucide-react';
+import { ExternalLink, Package, Send } from 'lucide-react';
 import type { SelectionItem } from '../api/client';
 
 export function PddDraftButton({ onClick }: { onClick: () => void }) {
@@ -20,4 +20,17 @@ export function PddDraftBadge({ item }: { item: SelectionItem }) {
   if (status === 'IN_PROGRESS') return <span className="pdd-status pending">草稿进行中</span>;
   if (status === 'FAILED') return <span className="pdd-status failed">草稿异常</span>;
   return null;
+}
+
+
+export function HutuoDraftButton({ onClick }: { onClick: () => void }) {
+  return <button type="button" className="button secondary hutuo-start-button" onClick={event => {
+    event.stopPropagation();
+    onClick();
+  }}><Send size={14} />推互拓草稿箱</button>;
+}
+
+export function HutuoDraftBadge({ item }: { item: SelectionItem }) {
+  if (!item.hutuoDraftId) return null;
+  return <span className="hutuo-draft-badge">互拓草稿 #{item.hutuoDraftId}</span>;
 }

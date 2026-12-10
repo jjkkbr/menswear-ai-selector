@@ -4,7 +4,8 @@ export interface SourcingJob {id:string;brief:string;platform:string;targetCount
 export interface SourcingJobDetail {job:SourcingJob;items:SelectionItem[]}
 import type { AiReport, ItemInput, ItemPatch, SelectionItem as SharedSelectionItem, SelectionRulesConfig } from '@menswear/shared';
 export type { AiReport, SelectionRulesConfig };
-import type { PddDraftAssetMeta, PddDraftColor, PddDraftRecord } from '@menswear/shared';
+import type { HutuoConfigPublic, HutuoPoolProductDetail, HutuoPoolProductSummary, HutuoTestResult, PddDraftAssetMeta, PddDraftAssetRole, PddDraftColor, PddDraftRecord } from '@menswear/shared';
+export type { HutuoConfigPublic, HutuoPoolProductDetail, HutuoPoolProductSummary, HutuoTestResult } from '@menswear/shared';
 export type { PddDraftAssetMeta, PddDraftAssetRole, PddDraftColor, PddDraftRecord, PddDraftStatus } from '@menswear/shared';
 
 export interface PddDraftPayload {
@@ -27,11 +28,19 @@ export interface AuthUser { id:string; username:string; displayName:string; role
 export interface SelectionItem extends SharedSelectionItem { ownerUserId?:string; ownerName?:string; teamApprovedConflict?:{count:number;operators:string[]}|null }
 export interface AiConfigPublic { configured:boolean; source:'runtime_key'|'runtime_file'|'env_key'|'env_file'|'none'; keyHint:string|null; apiKeyFile:string|null; flashModel:string; proModel:string; updatedAt?:string }
 export interface AiConfigTestResult { ok:boolean; status:number|null; message:string; availableModels?:string[]; testedSource:string; keyHint:string|null }
-export interface Health { ok:boolean; db?:string; aiConfigured:boolean; deepseekConfigured?:boolean; difyConfigured?:boolean; difyEnabled?:boolean; extensionVersion?:string; flashModel:string; proModel:string; models?:{flash:string;pro:string}; stats:{total:number}; aiSource?:AiConfigPublic['source']; keyHint?:string|null }
+export interface Health { ok:boolean; db?:string; aiConfigured:boolean; deepseekConfigured?:boolean; difyConfigured?:boolean; difyEnabled?:boolean; hutuoConfigured?:boolean; hutuoEnabled?:boolean; extensionVersion?:string; flashModel:string; proModel:string; models?:{flash:string;pro:string}; stats:{total:number}; aiSource?:AiConfigPublic['source']; keyHint?:string|null }
 export interface ExtensionMeta { available:boolean; version:string; fileName:string; downloadUrl:string }
 export interface DifyConfigPublic {enabled:boolean;configured:boolean;source:'saved'|'env'|'none';apiBaseUrl:string;datasetId:string|null;keyHint:string|null;documentId:string|null;lastSyncAt:string|null;lastSyncStatus:'ok'|'error'|null;lastSyncMessage:string|null;updatedAt?:string}
 export interface DifyTestResult {ok:boolean;status:number|null;message:string;documentCount?:number}
 export interface DifySyncResult {ok:boolean;syncedCount:number;failedCount:number;message:string}
+export interface HutuoConfigPayload {enabled?:boolean;apiBaseUrl?:string|null;tenantId?:string|null;clientId?:string|null;clientSecret?:string|null;username?:string|null;password?:string|null;defaultCompany?:string|null;defaultStoreHouse?:string|null;defaultPallet?:string|null;defaultIndustry?:string|null;clearSavedCredentials?:boolean}
+export interface HutuoDictionaryEntry {dictType?:string;type?:string;value?:string|number;label?:string;name?:string;[key:string]:unknown}
+export interface HutuoMetadata {dictionaries:Record<string,HutuoDictionaryEntry[]>;categories:Array<{id?:string|number;name?:string;categoryName?:string;categoryAb?:string;categoryCode?:string;[key:string]:unknown}>;defaults:{company:string;storeHouse:string;pallet:string;industry:string}}
+export interface HutuoSupplier {id?:string|number;name?:string;supplierName?:string;supplierAb?:string;supplierAbbr?:string;[key:string]:unknown}
+export interface HutuoColor {colorName:string;colorId?:string|number;colorNo?:string;[key:string]:unknown}
+export interface HutuoCategoryControls {category?:Record<string,unknown>;categoryGroups:Array<Record<string,unknown>>;dynamicControls:Array<{field:string;type:string;required:boolean;option:unknown;area:string|null;[key:string]:unknown}>}
+export interface HutuoCrawlerDetail {externalId:string;status:'READY'|'PROCESSING'|'FAILED'|'NOT_FOUND';title?:string;parsedProductData?:Record<string,unknown>|null;originalImages:string[];[key:string]:unknown}
+export interface HutuoPoolSearchQuery {productNo?:string;productName?:string;articleNo?:string;categoryName?:string;supplier?:string;productState?:'all'|'normal'|'approve'|'history';pageNo?:number;pageSize?:number}
 export interface ItemDetail { item: SelectionItem; snapshots: Array<{id:string;sourcePriceYuan:number|null;sevenDaySales:number;thirtyDaySales:number;totalSales:number;reviewCount:number;capturedAt:string}>; sources: Array<{id:string;platform:string;url:string;title:string;priceYuan:number|null;shopName:string;note:string;createdAt:string}>; decisions: Array<{id:string;action:string;reasonTags:string[];note:string;createdAt:string}> }
 export interface ItemList { items: SelectionItem[]; total:number; page:number; pageSize:number; summaryCounts:Record<string,number> }
 export interface Shop { id:string; platform:'taobao'|'pdd'|'douyin'; shopName:string; shopUrl:string; styleTags:string[]; enabled:boolean; notes:string }
@@ -93,6 +102,19 @@ export const api={
  deleteSource:(id:string,sourceId:string)=>request<void>(`/api/items/${encodeURIComponent(id)}/sources/${encodeURIComponent(sourceId)}`,{method:'DELETE'}),
  memory:(ownerUserId?:string)=>request<DecisionMemory>('/api/decisions/memory?'+queryString({ownerUserId})),
  shops:()=>request<Shop[]>('/api/shops'),createShop:(body:Omit<Shop,'id'>)=>request<Shop>('/api/shops',json(body)),patchShop:(id:string,body:Partial<Shop>)=>request<Shop>(`/api/shops/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(body),headers:{'content-type':'application/json'}}),deleteShop:(id:string)=>request<void>(`/api/shops/${encodeURIComponent(id)}`,{method:'DELETE'}),
+ hutuoConfig:()=>request<HutuoConfigPublic>('/api/hutuo-config'),
+ saveHutuoConfig:(payload:HutuoConfigPayload)=>request<HutuoConfigPublic>('/api/hutuo-config',{method:'PUT',body:JSON.stringify(payload)}),
+ testHutuoConfig:(payload?:HutuoConfigPayload)=>request<HutuoTestResult>('/api/hutuo-config/test',json(payload??{})),
+ hutuoMetadata:()=>request<HutuoMetadata>('/api/hutuo/metadata'),
+ hutuoSuppliers:(name:string)=>request<HutuoSupplier[]>('/api/hutuo/suppliers?'+queryString({name})),
+ hutuoColors:(colorName:string)=>request<HutuoColor[]>('/api/hutuo/colors?'+queryString({colorName})),
+ hutuoCategoryControls:(categoryTypeName:string)=>request<HutuoCategoryControls>('/api/hutuo/category-controls?'+queryString({categoryTypeName})),
+ submitHutuoCrawler:(payload:{url:string;articleNo?:string;supplierName?:string;itemId?:string})=>request<{externalId:string}>('/api/hutuo/crawler/submit',json(payload)),
+ getHutuoCrawlerDetail:(externalId:string)=>request<HutuoCrawlerDetail>('/api/hutuo/crawler/'+encodeURIComponent(externalId)),
+ createHutuoDraft:(payload:Record<string,unknown>)=>request<{draftId:string;itemId?:string;hutuoPushedAt?:string}>('/api/hutuo/drafts',json(payload)),
+ searchHutuoPoolProducts:(query:HutuoPoolSearchQuery)=>request<{list:HutuoPoolProductSummary[];total:number}>('/api/hutuo/pool-products/search',json(query)),
+ getHutuoPoolProductDetail:(id:string)=>request<HutuoPoolProductDetail>('/api/hutuo/pool-products/'+encodeURIComponent(id)),
+ stagePddDraftAssetsFromUrls:(draftId:string,items:Array<{role:PddDraftAssetRole;label?:string;url:string;filename?:string;sortOrder?:number}>)=>request<{uploadedCount:number;assets:PddDraftAssetMeta[];failed:Array<{url:string;error:string}>}>(`/api/pdd-drafts/${encodeURIComponent(draftId)}/assets-from-urls`,json({items})),
  rules:()=>request<SelectionRulesConfig>('/api/rules'),saveRules:(body:SelectionRulesConfig)=>request<SelectionRulesConfig>('/api/rules',{method:'PUT',body:JSON.stringify(body),headers:{'content-type':'application/json'}}),
 };
 

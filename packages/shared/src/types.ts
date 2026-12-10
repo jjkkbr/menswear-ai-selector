@@ -6,6 +6,37 @@ export interface SelectionItem extends Omit<ItemInput,'autoEvaluate'> {id:string
   pddDraftStatus?: Exclude<PddDraftStatus, 'CANCELLED'>;
   pddDraftUrl?: string | null;
   pddDraftSavedAt?: string | null;
+  hutuoDraftId?: string | null;
+  hutuoExternalId?: string | null;
+  hutuoProductId?: string | null;
+  hutuoProductNo?: string | null;
+  hutuoPushedAt?: string | null;
+}
+
+export type HutuoConfigSource = 'saved' | 'env' | 'none';
+export interface HutuoConfigPublic {
+  enabled: boolean; configured: boolean; source: HutuoConfigSource; apiBaseUrl: string; tenantId: string; clientId: string;
+  clientSecretHint: string | null; username: string | null; passwordSet: boolean; defaultCompany: string; defaultStoreHouse: string;
+  defaultPallet: string; defaultIndustry: string; lastTestAt: string | null; lastTestStatus: 'ok' | 'error' | null;
+  lastTestMessage: string | null; updatedAt?: string;
+}
+export interface HutuoTestResult {
+  ok: boolean; status: number | null; message: string; nickname?: string | null; poolTotal?: number | null; draftTotal?: number | null;
+  permissions?: { draftCreate: boolean; poolQuery: boolean; crawlerQuery: boolean };
+}
+export interface HutuoPoolProductSummary {
+  id: string; productNo: string; productName: string; articleNo: string; productType: string; productTypeName: string; supplierName: string;
+  storeHouse: string; productState: number; talkCost: number | null; payment: number | null; platformPrice: number | null;
+  colors: string[]; sizes: string[]; mainPic: string | null; publicPic: number; brand: string;
+}
+export interface HutuoPoolImageSet {
+  carousel: string[]; longImg: string[]; whiteBg: string | null; detail: string[]; sku: Array<{ colorName: string; url: string }>;
+  packLabel: string[]; fallbackMainPic: string | null;
+}
+export interface HutuoPoolProductDetail extends HutuoPoolProductSummary {
+  industry: string; season: string; style: string; technology: string; sizeType: string; sizePic: string | null;
+  sizeList: Array<{ size: string; height: string; weight: string; remark: string }>;
+  extendedAttributes: Record<string, unknown>; colorRemarks: string[]; suitPicLinks: string[]; images: HutuoPoolImageSet;
 }
 
 export type PddDraftStatus = 'NONE' | 'IN_PROGRESS' | 'SAVED_DRAFT' | 'FAILED' | 'CANCELLED';

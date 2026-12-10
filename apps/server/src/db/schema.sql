@@ -5,7 +5,12 @@ CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
 CREATE TABLE IF NOT EXISTS selection_items(id TEXT PRIMARY KEY,canonical_id TEXT UNIQUE NOT NULL,platform TEXT NOT NULL,platform_item_id TEXT,product_url TEXT NOT NULL,title TEXT NOT NULL,shop_name TEXT NOT NULL DEFAULT '',shop_url TEXT NOT NULL DEFAULT '',category TEXT NOT NULL DEFAULT '男装',source_price_yuan REAL,supply_price_yuan REAL,supply_url_1688 TEXT,pdd_competitor_price_yuan REAL,target_pdd_price_yuan REAL,image_url TEXT,cached_image_filename TEXT,seven_day_sales INTEGER NOT NULL DEFAULT 0,thirty_day_sales INTEGER NOT NULL DEFAULT 0,total_sales INTEGER NOT NULL DEFAULT 0,review_count INTEGER NOT NULL DEFAULT 0,review_freshness TEXT NOT NULL DEFAULT 'UNKNOWN',review_snippets_json TEXT NOT NULL DEFAULT '[]',menswear_tags_json TEXT NOT NULL DEFAULT '{}',pricing_json TEXT NOT NULL DEFAULT '{}',l1_result_json TEXT NOT NULL DEFAULT '{}',ai_report_json TEXT,ai_status TEXT NOT NULL DEFAULT 'PENDING',ai_error TEXT,overall_score INTEGER NOT NULL DEFAULT 0,recommendation_tier TEXT NOT NULL DEFAULT 'NEEDS_DATA',status TEXT NOT NULL DEFAULT 'NEW',notes TEXT NOT NULL DEFAULT '',discovered_at TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,owner_user_id TEXT NOT NULL DEFAULT 'admin-default',
   pdd_draft_status TEXT NOT NULL DEFAULT 'NONE',
   pdd_draft_url TEXT,
-  pdd_draft_saved_at TEXT
+  pdd_draft_saved_at TEXT,
+  hutuo_draft_id TEXT,
+  hutuo_external_id TEXT,
+  hutuo_product_id TEXT,
+  hutuo_product_no TEXT,
+  hutuo_pushed_at TEXT
 );
 DROP INDEX IF EXISTS idx_items_platform_item;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_items_owner_platform_item ON selection_items(owner_user_id,platform,platform_item_id) WHERE platform_item_id IS NOT NULL AND platform_item_id!='';

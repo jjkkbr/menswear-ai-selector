@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -312,6 +314,97 @@ export async function completePddDraft(db: DB, draftId: string, input: unknown, 
 }
 
 const copySchema = z.object({ title: z.string().min(1).max(120), attributes: z.record(z.string(), z.string().trim().min(1).max(80)) });
+
+function blockedIpv4(address: string) {
+  const octets = address.split('.').map(Number);
+  if (octets.length !== 4 || octets.some(value => !Number.isInteger(value) || value < 0 || value > 255)) return true;
+  const [a, b, c] = octets;
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 192 && b === 0) ||
+    (a === 192 && b === 0 && c === 2) || (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113) || a >= 224;
+}
+function blockedAddress(address: string) {
+  const normalized = address.toLowerCase().split('%')[0]!;
+  if (isIP(normalized) === 4) return blockedIpv4(normalized);
+  if (isIP(normalized) !== 6) return true;
+  if (normalized.startsWith('::ffff:')) {
+    const mapped = normalized.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+    return mapped ? blockedIpv4(mapped[1]!) : true;
+  }
+  if (normalized === '::' || normalized === '::1' || normalized.startsWith('fe8') || normalized.startsWith('fe9') ||
+      normalized.startsWith('fea') || normalized.startsWith('feb') || normalized.startsWith('fc') || normalized.startsWith('fd') ||
+      normalized.startsWith('ff') || normalized.startsWith('fec') || normalized.startsWith('2001:db8:')) return true;
+  const mapped = normalized.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  return Boolean(mapped && blockedIpv4(mapped[1]!));
+}
+async function validatePddAssetUrl(raw: string) {
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new Error('URL 格式无效'); }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('仅支持不含凭据的 HTTP(S) URL');
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (!hostname || hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local')) throw new Error('禁止访问本机或本地域名');
+  if (isIP(hostname)) {
+    if (blockedAddress(hostname)) throw new Error('禁止访问内网或保留 IP 地址');
+  } else {
+    let records: Array<{ address: string; family: number }>;
+    try { records = await lookup(hostname, { all: true, verbatim: true }); }
+    catch { throw new Error('无法解析素材主机名'); }
+    if (!records.length || records.some(record => blockedAddress(record.address))) throw new Error('素材主机名解析到内网或保留 IP 地址');
+  }
+  return url;
+}
+function sniffImageMime(bytes: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+function extensionForMime(mime: string) { return mime === 'image/jpeg' ? 'jpg' : mime === 'image/png' ? 'png' : 'webp'; }
+
+export async function stagePddDraftAssetsFromUrls(db: DB, draftId: string, items: Array<{
+  role: PddDraftAssetMeta['role']; label?: string; url: string; filename?: string; sortOrder?: number;
+}>, root: string) {
+  if (!Array.isArray(items) || items.length > MAX_ASSETS) fail(400, '每次最多暂存 80 张素材');
+  const assets: PddDraftAssetMeta[] = [], failed: Array<{ index: number; label: string; reason: string }> = [];
+  for (const [index, item] of items.entries()) {
+    try {
+      const url = await validatePddAssetUrl(item.url);
+      const response = await fetch(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000), headers: { Accept: 'image/jpeg,image/png,image/webp' } });
+      if (!response.ok) throw new Error('素材下载失败（HTTP ' + response.status + '）');
+      const contentLength = Number(response.headers.get('content-length'));
+      if (Number.isFinite(contentLength) && contentLength > MAX_ASSET_BYTES) throw new Error('单张素材不能超过 12 MiB');
+      if (!response.body) throw new Error('素材响应为空');
+      const reader = response.body.getReader(), chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > MAX_ASSET_BYTES) { await reader.cancel(); throw new Error('单张素材不能超过 12 MiB'); }
+          chunks.push(value);
+        }
+      } finally { reader.releaseLock(); }
+      const bytes = Buffer.concat(chunks.map(chunk => Buffer.from(chunk)));
+      const actualMime = sniffImageMime(bytes);
+      const headerMime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+      const extensionMime = /\.jpe?g$/i.test(url.pathname) ? 'image/jpeg' : /\.png$/i.test(url.pathname) ? 'image/png' : /\.webp$/i.test(url.pathname) ? 'image/webp' : null;
+      const declaredMime = ['image/jpeg', 'image/png', 'image/webp'].includes(headerMime ?? '') ? headerMime : extensionMime;
+      if (!actualMime || !declaredMime || actualMime !== declaredMime) throw new Error('素材必须是有效的 JPEG、PNG 或 WebP 图片');
+      const originalName = item.filename?.trim() || path.posix.basename(url.pathname) || randomUUID() + '.' + extensionForMime(actualMime);
+      const filename = originalName.replace(/[\\/\x00-\x1f\x7f]/g, '_').slice(0, 255) || randomUUID() + '.' + extensionForMime(actualMime);
+      const result = addPddDraftAsset(db, draftId, {
+        role: item.role, label: item.label ?? '', filename, mimeType: actualMime,
+        sortOrder: item.sortOrder ?? index, base64: bytes.toString('base64'),
+      }, root);
+      assets.push(result);
+    } catch (error) {
+      failed.push({ index, label: typeof item?.label === 'string' ? item.label : '', reason: error instanceof Error ? error.message.slice(0, 300) : '素材暂存失败' });
+    }
+  }
+  return { uploadedCount: assets.length, assets, failed };
+}
 
 export async function generatePddDraftCopy(db: DB, item: SelectionItem, aiConfigPath: string) {
   const words = getRules(db).blacklistKeywords;

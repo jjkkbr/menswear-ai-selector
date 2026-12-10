@@ -89,3 +89,82 @@
   .pdd-draft-header, .pdd-draft-content, .pdd-draft-footer { padding-inline: 12px; }
   .pdd-draft-footer .pdd-actions { width: 100%; }
 }
+.hutuo-config-panel { margin-top: 18px; padding: 18px; overflow: visible; }
+.panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.panel-heading h3 { margin: 0; }
+.badge.ready { color: #166534; background: #dcfce7; }
+.badge.failed { color: #991b1b; background: #fee2e2; }
+.hutuo-config-panel > .checkbox-label { display: flex; align-items: center; gap: 8px; margin: 14px 0; font-size: 13px; }
+.hutuo-config-panel input[type="checkbox"] { accent-color: #0f766e; }
+.hutuo-config-grid, .hutuo-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+.hutuo-config-grid > label, .hutuo-form-grid > label, .hutuo-notes { display: grid; align-content: start; gap: 5px; min-width: 0; font-size: 12px; font-weight: 600; }
+.secret-field { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.secret-field .input { min-width: 0; }
+.secret-field .icon-button { flex: none; }
+.hutuo-config-status { display: grid; gap: 7px; margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #475569; }
+.hutuo-config-status p { margin: 0; }
+.hutuo-permissions { display: flex; flex-wrap: wrap; gap: 7px; }
+.hutuo-config-actions { flex-wrap: wrap; margin-top: 13px; }
+.hutuo-start-button { white-space: normal; }
+.hutuo-draft-badge { display: inline-flex; align-items: center; max-width: 100%; padding: 4px 7px; border-radius: 5px; background: #e6f4f1; color: #14675f; font-size: 10px; font-weight: 700; overflow-wrap: anywhere; }
+.hutuo-draft-dialog { width: min(820px, calc(100% - 24px)); max-height: calc(100dvh - 28px); padding: 0; border: 1px solid #cbd5e1; border-radius: 8px; color: #0f172a; background: #fff; box-shadow: 0 16px 48px #0f172a2b; overflow: hidden; }
+.hutuo-draft-dialog::backdrop { background: #0f172a80; }
+.hutuo-draft-form { display: flex; flex-direction: column; max-height: calc(100dvh - 30px); }
+.hutuo-draft-header, .hutuo-draft-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 13px 17px; flex: none; }
+.hutuo-draft-header { border-bottom: 1px solid #e2e8f0; }
+.hutuo-draft-header h2 { margin: 4px 0 0; font-size: 18px; }
+.hutuo-draft-footer { border-top: 1px solid #e2e8f0; background: #f8fafc; }
+.hutuo-draft-content { display: grid; align-content: start; gap: 12px; padding: 14px 17px; overflow: auto; min-width: 0; }
+.hutuo-draft-content fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.hutuo-draft-content .input { min-width: 0; width: 100%; }
+.hutuo-draft-content small { color: #64748b; font-size: 10px; font-weight: 400; }
+.hutuo-draft-content h3 { margin: 0; font-size: 13px; }
+.hutuo-multi-select { min-height: 76px !important; }
+.hutuo-supplier-field { position: relative; }
+.hutuo-supplier-options { position: absolute; z-index: 2; top: 100%; left: 0; right: 0; display: grid; max-height: 190px; overflow: auto; border: 1px solid #cbd5e1; border-radius: 6px; background: white; box-shadow: 0 8px 20px #0f172a1c; }
+.hutuo-supplier-options button { border: 0; border-bottom: 1px solid #e2e8f0; padding: 9px; text-align: left; background: white; color: #334155; font-size: 12px; }
+.hutuo-supplier-options button:hover { background: #f1f5f9; }
+.hutuo-crawler-block, .hutuo-form-section, .hutuo-dynamic-fields { display: grid; gap: 9px; min-width: 0; padding: 10px 0; border-bottom: 1px solid #e2e8f0; }
+.hutuo-product-link { display: flex; align-items: flex-start; gap: 5px; min-width: 0; overflow-wrap: anywhere; color: #0f766e; font-size: 11px; }
+.hutuo-product-link svg { flex: none; }
+.hutuo-crawler-warning { margin: 0; }
+.hutuo-color-row { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(80px, .75fr) minmax(120px, 1.4fr) minmax(70px, .8fr) auto auto; align-items: center; gap: 6px; }
+.hutuo-color-row > small { grid-column: 1 / -1; }
+.required-mark, .warning-text { color: #b45309; }
+.success-text { color: #047857; }
+.hutuo-inline-entry { display: flex; gap: 6px; }
+.hutuo-inline-entry .input { flex: 1; }
+.hutuo-check-list { display: flex; flex-wrap: wrap; gap: 9px 14px; }
+.hutuo-check-list label { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+.hutuo-check-list input { accent-color: #0f766e; }
+.hutuo-materials { display: grid; gap: 7px; }
+.hutuo-material-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 140px) auto auto; align-items: center; gap: 7px; max-width: 480px; }
+.hutuo-image-preview, .hutuo-pool-results { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; }
+.hutuo-image-preview img, .hutuo-pool-result > img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border: 1px solid #e2e8f0; border-radius: 5px; background: #f1f5f9; }
+.hutuo-receipt { line-height: 1.6; overflow-wrap: anywhere; }
+.pdd-source-tabs { display: flex; gap: 4px; border-bottom: 1px solid #e2e8f0; }
+.pdd-source-tabs button { border: 0; border-bottom: 2px solid transparent; padding: 8px 10px; color: #64748b; background: transparent; font-size: 12px; font-weight: 600; }
+.pdd-source-tabs button.selected { border-bottom-color: #0d9488; color: #0f766e; }
+.hutuo-pool-search { width: min(260px, 55vw) !important; }
+.hutuo-pool-results { grid-template-columns: 1fr; max-height: 270px; overflow: auto; }
+.hutuo-pool-result { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid #e2e8f0; font-size: 12px; }
+.hutuo-pool-result small { color: #64748b; }
+.hutuo-pool-selected { display: grid; gap: 7px; margin-top: 10px; }
+.hutuo-pool-selected .pdd-title-row { overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .hutuo-config-grid, .hutuo-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hutuo-color-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hutuo-image-preview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .hutuo-pool-result { grid-template-columns: 48px minmax(0, 1fr); }
+  .hutuo-pool-result .button { grid-column: 2; justify-self: start; }
+}
+@media (max-width: 480px) {
+  .hutuo-config-grid, .hutuo-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .hutuo-draft-header, .hutuo-draft-content, .hutuo-draft-footer { padding-inline: 11px; }
+  .hutuo-draft-footer .pdd-actions { width: 100%; }
+  .hutuo-draft-footer .button { flex: 1; }
+  .hutuo-image-preview { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pdd-source-tabs button { flex: 1; padding-inline: 5px; font-size: 11px; }
+  .hutuo-pool-panel .pdd-title-row { align-items: stretch; }
+  .hutuo-pool-search { width: 100% !important; }
+}

@@ -6,6 +6,7 @@ import cors from '@fastify/cors';
 import { randomUUID } from 'node:crypto';
 import { changePassword, createUser, ensureDefaultAdmin, getSessionUser, listUsers, loginUser, logoutSession, updateUser, type PublicUser } from './services/auth-service.js';
 import { createReadStream } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { itemCreateSchema, itemPatchSchema, listQuerySchema, rulesSchema, shopSchema, sourceSchema } from '@menswear/shared';
 import { openDatabase, getRules, setRules, type DB } from './db/sqlite.js';
@@ -16,6 +17,8 @@ import { evaluateItem } from './services/evaluator.js';
 import { exportCsv, normalizeImportItems, parseCsv } from './services/importer.js';
 import { defaultAiConfigPath, getPublicAiConfig, saveAiConfig, testDeepseekConnection } from './services/ai-config.js';
 import { defaultDifyConfigPath, difyConfigPathForAiConfig, getPublicDifyConfig, saveDifyConfig, testDifyConnection } from './services/dify-config.js';
+import { defaultHutuoConfigPath, getPublicHutuoConfig, hutuoConfigPathForAiConfig, saveHutuoConfig } from './services/hutuo-config.js';
+import * as hutuo from './services/hutuo-client.js';
 import { syncDecisionsToDify, syncDecisionToDify, type DecisionSyncEntry } from './services/dify-client.js';
 import { buildExtensionZip, getExtensionMeta, normalizeExtensionOrigin } from './services/extension-packager.js';
 
@@ -51,8 +54,9 @@ const sourceView = (r: any) => ({ id: r.id, itemId: r.item_id, platform: r.platf
 const decisionWithOperatorSchema=z.object({action:z.enum(['APPROVED','WATCHLIST','REJECTED']),reasonTags:z.array(z.string().trim().min(1).max(100)).max(30),note:z.string().max(10000).default(''),operatorName:z.string().trim().max(50).optional()}).strict().refine(v=>v.action!=='REJECTED'||v.reasonTags.length>0,'拒绝时至少选择一个原因');
 const sortItems = (items: any[], sort: string) => items.sort(({ overallScore: a, totalSales: c, pricing: d, discoveredAt: f }, { overallScore: b, totalSales: e, pricing: g, discoveredAt: h }: any) => sort === 'score' ? b-a : sort === 'sales' ? e-c : sort === 'roi' ? (d.breakEvenRoi ?? Infinity)-(g.breakEvenRoi ?? Infinity) : h.localeCompare(f));
 function matches(i: any, q: any) { return (!q.platform || i.platform === q.platform) && (!q.status || i.status === q.status) && (!q.tier || i.recommendationTier === q.tier) && (!q.q || [i.title, i.shopName, i.category].join(' ').toLowerCase().includes(q.q.toLowerCase())); }
-export function buildApp(options: { db?: DB; imageDir?: string; draftAssetsDir?: string; aiConfigPath?: string; difyConfigPath?: string; extensionDir?: string; requireAuth?: boolean } = {}) {
+export function buildApp(options: { db?: DB; imageDir?: string; draftAssetsDir?: string; aiConfigPath?: string; difyConfigPath?: string; hutuoConfigPath?: string; extensionDir?: string; requireAuth?: boolean } = {}) {
  const db=options.db??openDatabase(), imageDir=options.imageDir??config.imageDir, aiConfigPath=options.aiConfigPath??defaultAiConfigPath(), difyConfigPath=options.difyConfigPath??(options.aiConfigPath?difyConfigPathForAiConfig(aiConfigPath):defaultDifyConfigPath(config.dbPath)), repo=new SelectionRepo(db), requireAuth=options.requireAuth??true, app=Fastify({logger:false,bodyLimit:20*1024*1024});
+ const hutuoConfigPath=options.hutuoConfigPath??(options.aiConfigPath?hutuoConfigPathForAiConfig(aiConfigPath):defaultHutuoConfigPath(config.dbPath));
  const draftAssetsDir = options.draftAssetsDir ?? path.join(path.dirname(imageDir), 'draft-assets');
  app.decorateRequest('user',null);
  app.decorateRequest('sessionToken',null);
@@ -68,7 +72,7 @@ export function buildApp(options: { db?: DB; imageDir?: string; draftAssetsDir?:
    if(!req.user&&!isPublic)return reply.code(401).send({error:'请先登录工作台账号'});
    if(req.user?.role!=='ADMIN'){
      if(route==='/api/users'||route.startsWith('/api/users/'))return reply.code(403).send({error:'仅管理员可执行此操作'});
-     if((route==='/api/rules'&&req.method==='PUT')||/^\/api\/(ai|dify)-config(?:\/|$)/.test(route)){
+     if((route==='/api/rules'&&req.method==='PUT')||/^\/api\/(ai|dify|hutuo)-config(?:\/|$)/.test(route)){
        return reply.code(403).send({error:'仅管理员可修改系统规则与 AI 配置'});
      }
    }
@@ -127,6 +131,13 @@ export function buildApp(options: { db?: DB; imageDir?: string; draftAssetsDir?:
      return withDraftSafety(await pddDraft.completePddDraft(db, req.params.id, req.body, draftAssetsDir));
    } catch (error) { return err(reply, error); }
  });
+ app.post('/api/pdd-drafts/:id/assets-from-urls', async (req: any, reply) => {
+   if (!draftAccess(req, reply, req.params.id)) return reply;
+   try {
+     const body = z.object({ items: z.array(z.object({ role: z.enum(['carousel', 'whiteBg', 'longImg', 'detail', 'sku', 'packLabel']), label: z.string().trim().max(100).optional(), url: z.string().trim().min(1).max(4096), filename: z.string().trim().max(255).optional(), sortOrder: z.number().int().min(0).max(99999).optional() }).strict()).max(80) }).strict().parse(req.body);
+     return pddDraft.stagePddDraftAssetsFromUrls(db, req.params.id, body.items, draftAssetsDir);
+   } catch (error) { return err(reply, error); }
+ });
  app.post<{ Params: { id: string } }>('/api/items/:id/pdd-draft-copy', async (req, reply) => {
    const item = itemAccess(req, reply, req.params.id);
    if (!item) return reply;
@@ -143,7 +154,7 @@ app.get('/api/sourcing-jobs',async(req:any)=>{const user=req.user!,clientId=type
 app.get('/api/sourcing-jobs/:id',async(req:any,reply)=>{const job=jobAccess(req,reply,req.params.id);if(!job)return reply;return {job,items:job.importedItemIds.map(id=>repo.get(id)).filter(x=>x!==null).filter(x=>x.ownerUserId===job.ownerUserId).map(item=>itemViewForUser(req.user!,item)).sort((a,b)=>b.overallScore-a.overallScore||b.totalSales-a.totalSales)}});
 app.post('/api/sourcing-jobs',async(req:any,reply)=>{try{const b=z.object({brief:z.string().trim().min(2).max(500),targetCount:z.number().int().min(5).max(80).optional(),maxKeywords:z.number().int().min(1).max(6).optional(),autoEvaluateLimit:z.number().int().min(0).max(30).optional(),autoEvaluateDepth:z.enum(['FLASH','PRO']).optional(),customKeywords:z.array(z.string().max(150)).max(30).optional(),clientId:z.string().trim().max(100).optional(),operatorName:z.string().trim().max(50).optional()}).parse(req.body),user=req.user!;return reply.code(201).send({job:await sourcing.createSourcingJob(db,{...b,ownerUserId:user.id,operatorName:b.operatorName??user.displayName},aiConfigPath,difyConfigPath)})}catch(e){return err(reply,e)}});
 for(const action of ['claim','batch','pause','finish-collection','cancel'])app.post('/api/sourcing-jobs/:id/'+action,async(req:any,reply)=>{try{const id=req.params.id;if(!jobAccess(req,reply,id))return reply;switch(action){case 'claim':{const b=z.object({clientId:z.string().trim().max(100).optional()}).parse(req.body??{});return {job:sourcing.claimSourcingJob(db,id,b.clientId)}}case 'cancel':return {job:sourcing.cancelSourcingJob(db,id)};case 'batch':return await sourcing.ingestSourcingBatch(db,id,z.object({keywordIndex:z.number().int().min(0).optional(),keyword:z.string().max(150).optional(),category:z.string().max(100).optional(),items:z.array(z.unknown()).max(100)}).parse(req.body),imageDir);case 'pause':{const b=z.object({reason:z.string().min(1).max(500),keywordIndex:z.number().int().min(0).optional()}).parse(req.body);return {job:sourcing.pauseSourcingJob(db,id,b.reason,b.keywordIndex)}}default:{const b=z.object({awaitEvaluation:z.boolean().optional()}).parse(req.body??{});return await sourcing.finishSourcingCollection(db,id,{...b,imageDir,aiConfigPath,difyConfigPath})}}}catch(e:any){if(action==='claim'&&e?.statusCode===409)return reply.code(409).send({error:e.message});return err(reply,e)}});
- app.get('/api/health',async(req)=>{const [ai,dify,extension]=await Promise.all([getPublicAiConfig(aiConfigPath),getPublicDifyConfig(difyConfigPath),getExtensionMeta(options.extensionDir)]);return {ok:true,db:'sqlite',aiConfigured:ai.configured,deepseekConfigured:ai.configured,models:{flash:ai.flashModel,pro:ai.proModel},flashModel:ai.flashModel,proModel:ai.proModel,...(req.user?.role==='ADMIN'?{aiSource:ai.source,keyHint:ai.keyHint}:{}),difyConfigured:dify.configured,difyEnabled:dify.enabled,extensionVersion:extension.version,stats:{total:req.user?repo.count(ownerFilter(req.user,undefined)):0}};});
+ app.get('/api/health',async(req)=>{const [ai,dify,hutuoConfig,extension]=await Promise.all([getPublicAiConfig(aiConfigPath),getPublicDifyConfig(difyConfigPath),getPublicHutuoConfig(hutuoConfigPath),getExtensionMeta(options.extensionDir)]);return {ok:true,db:'sqlite',aiConfigured:ai.configured,deepseekConfigured:ai.configured,models:{flash:ai.flashModel,pro:ai.proModel},flashModel:ai.flashModel,proModel:ai.proModel,...(req.user?.role==='ADMIN'?{aiSource:ai.source,keyHint:ai.keyHint}:{}),difyConfigured:dify.configured,difyEnabled:dify.enabled,hutuoConfigured:hutuoConfig.configured,hutuoEnabled:hutuoConfig.enabled,extensionVersion:extension.version,stats:{total:req.user?repo.count(ownerFilter(req.user,undefined)):0}};});
  app.get('/api/extension/meta',async()=>getExtensionMeta(options.extensionDir));
  app.get('/api/extension/download',async(req:any,reply)=>{
   if(!(await getExtensionMeta(options.extensionDir)).available)return reply.code(404).send({error:'插件目录不可用'});
@@ -170,6 +181,37 @@ for(const action of ['claim','batch','pause','finish-collection','cancel'])app.p
  const difyPatch=z.object({enabled:z.boolean().optional(),apiBaseUrl:z.string().trim().max(500).nullable().optional(),datasetId:z.string().trim().max(200).nullable().optional(),apiKey:z.string().max(2000).nullable().optional(),clearSavedKey:z.boolean().optional()}).strict();
  app.put('/api/dify-config',async(req:any,reply)=>{try{return await saveDifyConfig(difyConfigPath,difyPatch.parse(req.body));}catch(e){return err(reply,e);}});
  app.post('/api/dify-config/test',async(req:any,reply)=>{try{const override=difyPatch.omit({clearSavedKey:true}).parse(req.body??{});return await testDifyConnection(difyConfigPath,override);}catch(e){return err(reply,e);}});
+ const hutuoPatch=z.object({enabled:z.boolean().optional(),apiBaseUrl:z.string().trim().max(500).nullable().optional(),tenantId:z.string().trim().max(100).nullable().optional(),clientId:z.string().trim().max(200).nullable().optional(),clientSecret:z.string().max(2000).nullable().optional(),username:z.string().trim().max(200).nullable().optional(),password:z.string().max(2000).nullable().optional(),defaultCompany:z.string().trim().max(100).optional(),defaultStoreHouse:z.string().trim().max(200).optional(),defaultPallet:z.string().trim().max(200).optional(),defaultIndustry:z.string().trim().max(100).optional(),clearSavedCredentials:z.boolean().optional()}).strict();
+ app.get('/api/hutuo-config',async()=>getPublicHutuoConfig(hutuoConfigPath));
+ app.put('/api/hutuo-config',async(req:any,reply)=>{try{return await saveHutuoConfig(hutuoConfigPath,hutuoPatch.parse(req.body));}catch(e){return err(reply,e);}});
+ app.post('/api/hutuo-config/test',async(req:any,reply)=>{try{return await hutuo.testHutuoConnection(hutuoConfigPath,hutuoPatch.omit({clearSavedCredentials:true}).parse(req.body??{}));}catch(e){return err(reply,e);}});
+ app.get('/api/hutuo/metadata',async(_req,reply)=>{try{return await hutuo.getHutuoMetadata(hutuoConfigPath);}catch(e){return err(reply,e);}});
+ app.get('/api/hutuo/suppliers',async(req:any,reply)=>{try{const q=z.object({name:z.string().max(200).default('')}).parse(req.query);return await hutuo.searchHutuoSuppliers(hutuoConfigPath,q.name);}catch(e){return err(reply,e);}});
+ app.get('/api/hutuo/colors',async(req:any,reply)=>{try{const q=z.object({colorName:z.string().max(500).default('')}).parse(req.query);return await hutuo.queryHutuoColors(hutuoConfigPath,q.colorName);}catch(e){return err(reply,e);}});
+ app.get('/api/hutuo/category-controls',async(req:any,reply)=>{try{const q=z.object({categoryTypeName:z.string().trim().min(1).max(200)}).parse(req.query);return await hutuo.getHutuoCategoryControls(hutuoConfigPath,q.categoryTypeName);}catch(e){return err(reply,e);}});
+ app.post('/api/hutuo/crawler/submit',async(req:any,reply)=>{try{const input=z.object({url:z.string().trim().min(1).max(4096),articleNo:z.string().trim().max(100).optional(),supplierName:z.string().trim().max(200).optional(),itemId:z.string().trim().min(1).max(100).optional()}).strict().parse(req.body);if(input.itemId&&!itemAccess(req,reply,input.itemId))return reply;const result=await hutuo.submitHutuoCrawler(hutuoConfigPath,input);if(input.itemId&&result.externalId)db.prepare('UPDATE selection_items SET hutuo_external_id=?,updated_at=? WHERE id=?').run(result.externalId,new Date().toISOString(),input.itemId);return reply.code(202).send(result);}catch(e){return err(reply,e);}});
+ app.get('/api/hutuo/crawler/:externalId',async(req:any,reply)=>{try{const p=z.object({externalId:z.string().trim().min(1).max(200)}).parse(req.params);return await hutuo.getHutuoCrawlerDetail(hutuoConfigPath,p.externalId);}catch(e){return err(reply,e);}});
+ app.post('/api/hutuo/drafts',async(req:any,reply)=>{try{
+   const input=z.object({itemId:z.string().trim().min(1).max(100).optional(),localCachedCoverFilename:z.string().trim().max(255).optional(),idempotencyKey:z.string().max(200).optional()}).passthrough().parse(req.body);
+   const {itemId,localCachedCoverFilename,idempotencyKey,...payload}=input;
+   const linkedItem=itemId?itemAccess(req,reply,itemId):null;
+   if(itemId&&!linkedItem)return reply;
+   if(localCachedCoverFilename&&linkedItem&&linkedItem.cachedImageFilename!==localCachedCoverFilename)throw Object.assign(new Error('本地封面不属于当前商品'),{statusCode:403});
+   if(localCachedCoverFilename){
+     const extension=path.extname(localCachedCoverFilename).toLowerCase(),mimeType=extension==='.jpg'||extension==='.jpeg'?'image/jpeg':extension==='.png'?'image/png':extension==='.webp'?'image/webp':null;
+     if(!mimeType)throw Object.assign(new Error('本地封面仅支持 JPEG、PNG 或 WebP'),{statusCode:400});
+     const bytes=await readFile(cachedImagePath(localCachedCoverFilename,imageDir));
+     const remoteUrl=await hutuo.uploadFileToHutuo(hutuoConfigPath,bytes,localCachedCoverFilename,mimeType);
+     payload.mainPic=remoteUrl;payload.suitPic=remoteUrl;
+     const suitRows=Array.isArray(payload.suitPicInfo)?payload.suitPicInfo:[];
+     const firstRow=suitRows[0];suitRows[0]=firstRow&&typeof firstRow==='object'?{...firstRow,mainPic:remoteUrl,suitPic:remoteUrl}:{mainPic:remoteUrl,suitPic:remoteUrl};payload.suitPicInfo=suitRows;
+   }
+   const result=await hutuo.createHutuoProductDraft(hutuoConfigPath,payload as Record<string,unknown>,idempotencyKey);
+   const pushedAt=new Date().toISOString();if(itemId)db.prepare('UPDATE selection_items SET hutuo_draft_id=?,hutuo_pushed_at=?,updated_at=? WHERE id=?').run(result.draftId,pushedAt,pushedAt,itemId);
+   return reply.code(201).send({...result,...(itemId?{itemId,hutuoPushedAt:pushedAt}:{})});
+ }catch(e){return err(reply,e);}});
+ app.post('/api/hutuo/pool-products/search',async(req:any,reply)=>{try{const input=z.object({productNo:z.string().max(100).optional(),productName:z.string().max(200).optional(),articleNo:z.string().max(100).optional(),categoryName:z.string().max(200).optional(),supplier:z.string().max(200).optional(),productState:z.enum(['all','normal','approve','history']).optional(),pageNo:z.number().int().min(1).optional(),pageSize:z.number().int().min(1).max(50).optional()}).strict().parse(req.body);return await hutuo.searchHutuoPoolProducts(hutuoConfigPath,input);}catch(e){return err(reply,e);}});
+ app.get('/api/hutuo/pool-products/:id',async(req:any,reply)=>{try{const p=z.object({id:z.string().trim().min(1).max(200)}).parse(req.params);return await hutuo.getHutuoPoolProductDetail(hutuoConfigPath,p.id);}catch(e){return err(reply,e);}});
  app.post('/api/dify-config/sync-history',async()=>{
    const rows=db.prepare("SELECT * FROM (SELECT d.action,d.reason_tags_json,d.note,d.operator_name,d.created_at,i.title AS item_title,i.category,i.platform,i.product_url,i.source_price_yuan,i.supply_price_yuan FROM operator_decisions d JOIN selection_items i ON i.id=d.item_id WHERE d.action IN ('APPROVED','REJECTED') ORDER BY d.created_at DESC LIMIT 50) ORDER BY created_at ASC").all() as any[];
    const entries:DecisionSyncEntry[]=rows.map(row=>({action:row.action,itemTitle:row.item_title,category:row.category,platform:row.platform,productUrl:row.product_url,sourcePriceYuan:row.source_price_yuan,supplyPriceYuan:row.supply_price_yuan,reasonTags:JSON.parse(row.reason_tags_json||'[]'),note:row.note,operatorName:row.operator_name,createdAt:row.created_at}));

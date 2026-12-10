@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { api, exportItemsUrl } from '../api/client';
 import type { AuthUser, ItemQuery, SelectionItem } from '../api/client';
-import { build1688SearchUrl } from '../utils/sourcingLinks';
+import { build1688ImageSearchPageUrl, build1688SearchUrl } from '../utils/sourcingLinks';
+import { start1688ImageSearch } from '../api/extension-bridge';
 import { formatPlatform, formatStatus, formatTier } from '../utils/labels';
 import AddItemModal from '../components/AddItemModal';
 import ItemDetailDrawer from '../components/ItemDetailDrawer';
 import RejectReasonModal from '../components/RejectReasonModal';
 import {
   Brain,
+  Camera,
   Check,
   Download,
   ExternalLink,
@@ -69,6 +71,9 @@ export default function SelectionPoolPage({
   const [batchBusy,setBatchBusy]=useState(false);
   const [batchMessage,setBatchMessage]=useState('');
   const [batchRejectOpen,setBatchRejectOpen]=useState(false);
+  const [imageSearchNotice,setImageSearchNotice]=useState('');
+  const [imageSearchFallback,setImageSearchFallback]=useState(false);
+  const [imageSearchTitle,setImageSearchTitle]=useState('');
 
   const load = async () => {
     setBusy(true);
@@ -96,6 +101,21 @@ export default function SelectionPoolPage({
   const runBatchDecision=async(action:'APPROVED'|'WATCHLIST')=>{setBatchBusy(true);try{const res=await api.batchDecide(selectedIds,{action,reasonTags:[]});setBatchMessage(`已批量更新 ${res.updatedCount} 款状态`);setSelectedIds([]);await load();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBatchBusy(false);}};
   const runBatchEvaluate=async()=>{setBatchBusy(true);try{const res=await api.batchEvaluate(selectedIds,'FLASH');setBatchMessage(`批量快评完成：成功 ${res.succeeded} 款，失败 ${res.failed} 款`);await load();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBatchBusy(false);}};
 
+  const run1688ImageSearch=async(item:SelectionItem)=>{
+    setImageSearchTitle(item.title);
+    setImageSearchFallback(false);
+    setImageSearchNotice('正在检测浏览器扩展…');
+    try{
+      const result=await start1688ImageSearch(item);
+      setImageSearchFallback(result.mode==='fallback');
+      setImageSearchNotice(result.mode==='extension'
+        ? '已打开 1688 图搜页，请在扩展面板查看传图状态并选择货源。'
+        : result.version
+          ? `检测到扩展 v${result.version}，请升级到 v0.6.0 开启自动传图与一键回填。`
+          : '未检测到扩展。升级到 v0.6.0 可启用自动传图与一键回填。');
+    }catch(cause){setImageSearchFallback(true);setImageSearchNotice(cause instanceof Error?cause.message:'1688 图搜启动失败');}
+  };
+
   const decide = async (id: string, action: 'APPROVED' | 'WATCHLIST') => {
     try {
       await api.decide(id, { action, reasonTags: [] });
@@ -116,6 +136,8 @@ export default function SelectionPoolPage({
     !query.platform &&
     !query.status &&
     !query.tier;
+
+  const imageSearchBanner=imageSearchNotice&&<div className={'image-search-banner '+(imageSearchFallback?'needs-extension':'')} role="status"><span>{imageSearchNotice}</span><div className="image-search-banner-actions">{imageSearchFallback&&<button type="button" className="button secondary" onClick={()=>onOpenExtensionGuide?.()}>插件批量收品 · 升级 v0.6.0</button>}{imageSearchFallback&&<a className="button secondary" href={build1688ImageSearchPageUrl()} target="_blank" rel="noreferrer">手动打开图搜</a>}<a className="button secondary" href={build1688SearchUrl(imageSearchTitle)} target="_blank" rel="noreferrer">标题搜 1688</a><button type="button" className="icon-button" aria-label="关闭提示" onClick={()=>setImageSearchNotice('')}>×</button></div></div>;
 
   return (
     <>
@@ -182,6 +204,8 @@ export default function SelectionPoolPage({
           </a>
         </div>
       </div>
+
+      {!selected&&imageSearchBanner}
 
       {!approvedOnly && (
         <div className="kpi-strip">
@@ -404,9 +428,11 @@ export default function SelectionPoolPage({
                     <div>{item.l1Result.warnings.slice(0, 1).join('')}</div>
                   </td>
                   <td>
-                    <button className="button secondary" onClick={() => setSelected(item.id)}>
-                      详情
-                    </button>
+                    <div className="table-image-search-actions">
+                      <button className="button secondary image-search-button" onClick={()=>void run1688ImageSearch(item)}><Camera size={14}/>1688 以图搜同款</button>
+                      <a className="link-text-btn" href={build1688SearchUrl(item.title)} target="_blank" rel="noreferrer">标题搜 1688</a>
+                      <button className="button secondary" onClick={() => setSelected(item.id)}>详情</button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -422,6 +448,7 @@ export default function SelectionPoolPage({
               checked={selectedIds.includes(item.id)}
               onToggleSelect={()=>toggleSelect(item.id)}
               onDetail={() => setSelected(item.id)}
+              onImageSearch={()=>void run1688ImageSearch(item)}
               onDecide={(action) => void decide(item.id, action)}
               onReject={() => setRejectId(item.id)}
               showOwner={currentUser?.role==='ADMIN'}
@@ -474,6 +501,8 @@ export default function SelectionPoolPage({
           id={selected}
           onClose={() => { setSelected(null); onClearExternalSelected?.(); }}
           onChanged={() => void load()}
+          onImageSearch={item=>void run1688ImageSearch(item)}
+          imageSearchBanner={imageSearchBanner}
         />
       )}
       {batchRejectOpen&&<RejectReasonModal itemIds={selectedIds} onClose={()=>setBatchRejectOpen(false)} onSaved={()=>{setBatchRejectOpen(false);setSelectedIds([]);void load();}}/>}
@@ -494,6 +523,7 @@ export default function SelectionPoolPage({
 function ItemCard({
   item,
   onDetail,
+  onImageSearch,
   showOwner=false,
   checked,
   onToggleSelect,
@@ -504,6 +534,7 @@ function ItemCard({
   item: SelectionItem;
   showOwner?:boolean;
   onDetail: () => void;
+  onImageSearch:()=>void;
   checked?:boolean;
   onToggleSelect?:()=>void;
   onDecide: (action: 'APPROVED' | 'WATCHLIST') => void;
@@ -567,7 +598,8 @@ function ItemCard({
               1688货源 <ExternalLink size={13} />
             </a>
           )}
-          {!item.supplyUrl1688&&<a href={build1688SearchUrl(item.title)} target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()}>去 1688 搜同款找供货 <ExternalLink size={13}/></a>}
+          <button type="button" className="button secondary image-search-button" onClick={event=>{event.stopPropagation();onImageSearch()}}><Camera size={14}/>1688 以图搜同款</button>
+          <a href={build1688SearchUrl(item.title)} target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()}>标题搜 1688 <ExternalLink size={13}/></a>
           <button type="button" className="link-text-btn" onClick={onDetail}>查看详情</button>
         </div>
         {item.l1Result.warnings.slice(0, 2).map((warning) => (

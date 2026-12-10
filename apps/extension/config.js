@@ -1,8 +1,23 @@
 (()=>{
-  const defaults={apiBaseUrl:'http://127.0.0.1:3100',webBaseUrl:'http://127.0.0.1:5173',clientId:'',operatorName:'',authToken:'',authUser:null};
+  const defaults={apiBaseUrl:'http://127.0.0.1:3100',webBaseUrl:'http://127.0.0.1:5173',clientId:'',operatorName:'',authToken:'',authUser:null,active1688Target:null};
   const norm=(value,fallback)=>{try{return new URL(value).origin}catch{return fallback}};
   const clientId=()=>`ext-${crypto.randomUUID()}`;
+  const normalizeTarget=value=>{
+    if(!value||typeof value!=='object')return null;
+    const itemId=typeof value.itemId==='string'?value.itemId.trim():'';
+    const title=typeof value.title==='string'?value.title.trim():'';
+    if(!itemId||!title)return null;
+    return {
+      itemId,
+      title:title.slice(0,1000),
+      imageUrl:typeof value.imageUrl==='string'?value.imageUrl:'',
+      sourcePriceYuan:typeof value.sourcePriceYuan==='number'&&Number.isFinite(value.sourcePriceYuan)?value.sourcePriceYuan:null,
+      fallbackSearchUrl:typeof value.fallbackSearchUrl==='string'?value.fallbackSearchUrl:'',
+      savedAt:typeof value.savedAt==='number'&&Number.isFinite(value.savedAt)?value.savedAt:Date.now()
+    };
+  };
   let pending;
+  let writeQueue=Promise.resolve();
   globalThis.MenswearExtConfig={
     async getConfig(){
       if(!pending)pending=(async()=>{
@@ -17,15 +32,36 @@
             saved.clientId=response.data.clientId;
           }
         }
-        return {...defaults,...saved,apiBaseUrl:norm(saved.apiBaseUrl,defaults.apiBaseUrl),webBaseUrl:norm(saved.webBaseUrl,defaults.webBaseUrl),operatorName:typeof saved.operatorName==='string'?saved.operatorName.slice(0,50):'',authToken:typeof saved.authToken==='string'?saved.authToken:'',authUser:saved.authUser&&typeof saved.authUser==='object'?saved.authUser:null};
+        return {
+          ...defaults,
+          ...saved,
+          apiBaseUrl:norm(saved.apiBaseUrl,defaults.apiBaseUrl),
+          webBaseUrl:norm(saved.webBaseUrl,defaults.webBaseUrl),
+          operatorName:typeof saved.operatorName==='string'?saved.operatorName.slice(0,50):'',
+          authToken:typeof saved.authToken==='string'?saved.authToken:'',
+          authUser:saved.authUser&&typeof saved.authUser==='object'?saved.authUser:null,
+          active1688Target:normalizeTarget(saved.active1688Target)
+        };
       })().finally(()=>{pending=null});
       return pending;
     },
-    async saveConfig(patch){
-      const current=await this.getConfig();
-      const saved={apiBaseUrl:norm(patch.apiBaseUrl,current.apiBaseUrl),webBaseUrl:norm(patch.webBaseUrl,current.webBaseUrl),clientId:current.clientId,operatorName:typeof patch.operatorName==='string'?patch.operatorName.trim().slice(0,50):current.operatorName,authToken:typeof patch.authToken==='string'?patch.authToken:current.authToken,authUser:patch.authUser===null?null:patch.authUser&&typeof patch.authUser==='object'?patch.authUser:current.authUser};
-      await chrome.storage.local.set(saved);
-      return saved;
+    async saveConfig(patch={},expectedTarget){
+      const operation=writeQueue.then(async()=>{
+        const current=await this.getConfig();
+        const active=current.active1688Target;
+        if(expectedTarget&&(active?.itemId!==expectedTarget.itemId||active.savedAt!==expectedTarget.savedAt))return current;
+        const saved={};
+        if('apiBaseUrl' in patch)saved.apiBaseUrl=norm(patch.apiBaseUrl,current.apiBaseUrl);
+        if('webBaseUrl' in patch)saved.webBaseUrl=norm(patch.webBaseUrl,current.webBaseUrl);
+        if(typeof patch.operatorName==='string')saved.operatorName=patch.operatorName.trim().slice(0,50);
+        if(typeof patch.authToken==='string')saved.authToken=patch.authToken;
+        if(patch.authUser===null||patch.authUser&&typeof patch.authUser==='object')saved.authUser=patch.authUser;
+        if('active1688Target' in patch)saved.active1688Target=normalizeTarget(patch.active1688Target);
+        await chrome.storage.local.set(saved);
+        return {...current,...saved};
+      });
+      writeQueue=operation.catch(()=>{});
+      return operation;
     }
   };
 })();

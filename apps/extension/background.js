@@ -7,8 +7,8 @@ let sourcingState={running:false,jobId:null,paused:false,message:'待命',tabId:
 let sourcingTaskActive=false;
 let sourcingAuthRejected=false;
 
-async function api(endpoint,options={}){
-  const c=await cfg();
+async function api(endpoint,options={},requestConfig){
+  const c=requestConfig??await cfg();
   const headers={'content-type':'application/json',...(options.headers||{})};
   if(c.authToken)headers.Authorization='Bearer '+c.authToken;
   const response=await fetch(c.apiBaseUrl+endpoint,{...options,credentials:'include',headers});
@@ -17,20 +17,121 @@ async function api(endpoint,options={}){
   return response.status===204?null:response.json();
 }
 
+const IMAGE_SEARCH_1688_URL='https://s.1688.com/youyuan/index.htm';
+
+function bytesToBase64(bytes){
+  let binary='';
+  const chunkSize=0x8000;
+  for(let offset=0;offset<bytes.length;offset+=chunkSize)binary+=String.fromCharCode(...bytes.subarray(offset,offset+chunkSize));
+  return btoa(binary);
+}
+
+async function fetchImageDataUrl(imageUrl){
+  if(typeof imageUrl!=='string'||!imageUrl.trim())return {imageDataUrl:'',mimeType:''};
+  const c=await cfg();
+  const headers={};
+  let url=imageUrl.trim();
+  if(url.startsWith('/api/')){
+    if(!/^\/api\/images\/[A-Za-z0-9._-]+$/.test(url))throw Error('商品主图地址无效');
+    url=c.apiBaseUrl.replace(/\/$/,'')+url;
+    if(c.authToken)headers.Authorization='Bearer '+c.authToken;
+  }else{
+    let image;
+    try{image=new URL(url)}catch{throw Error('商品主图地址无效')}
+    const allowedImageHost=/(^|\.)(alicdn\.com|1688\.com|tbcdn\.cn)$/.test(image.hostname);
+    if(image.protocol!=='https:'||!allowedImageHost)throw Error('商品主图来源不受支持');
+  }
+  const response=await fetch(url,{headers,credentials:'omit',redirect:'error',signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw Error('商品主图下载失败');
+  const declaredLength=Number(response.headers?.get?.('content-length')||0);
+  if(declaredLength>8*1024*1024)throw Error('商品主图超过 8 MB，无法自动上传');
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  if(bytes.length>8*1024*1024)throw Error('商品主图超过 8 MB，无法自动上传');
+  const mimeType=(response.headers?.get?.('content-type')||'image/jpeg').split(';')[0].trim().toLowerCase();
+  if(!/^image\/(jpeg|png|webp|gif)$/.test(mimeType))throw Error('商品主图格式不受支持');
+  return {imageDataUrl:'data:'+mimeType+';base64,'+bytesToBase64(bytes),mimeType};
+}
+
+async function send1688ImageSearch(tabId,message){
+  const tab=await chrome.tabs.get(tabId);
+  if(!is1688SearchTab(tab))return;
+  try{return await chrome.tabs.sendMessage(tabId,message,{frameId:0})}
+  catch{
+    const current=await chrome.tabs.get(tabId);
+    if(!is1688SearchTab(current))return;
+    await chrome.scripting.insertCSS({target:{tabId},files:['content.css']}).catch(()=>{});
+    await chrome.scripting.executeScript({target:{tabId},files:['config.js','adapters/taobao.js','adapters/1688.js','content.js']});
+    return chrome.tabs.sendMessage(tabId,message,{frameId:0});
+  }
+}
+
+function is1688SearchTab(tab){
+  try{return new URL(tab.url).origin==='https://s.1688.com'}catch{return false}
+}
+
+function normalize1688Target(data){
+  const itemId=typeof data.itemId==='string'?data.itemId.trim():'';
+  const title=typeof data.title==='string'?data.title.trim():'';
+  if(!itemId||!title)throw Error('缺少正在核价的商品信息');
+  let imageUrl=typeof data.imageUrl==='string'?data.imageUrl:'';
+  if(imageUrl&&!imageUrl.startsWith('/api/')){
+    try{const image=new URL(imageUrl);if(image.protocol!=='https:'||!/(^|\.)(alicdn\.com|1688\.com|tbcdn\.cn)$/.test(image.hostname))imageUrl=''}catch{imageUrl=''}
+  }
+  if(imageUrl.startsWith('/api/')&&!/^\/api\/images\/[A-Za-z0-9._-]+$/.test(imageUrl))imageUrl='';
+  let fallbackSearchUrl='';
+  try{const fallback=new URL(data.fallbackSearchUrl);if(fallback.protocol==='https:'&&fallback.hostname==='s.1688.com')fallbackSearchUrl=fallback.href}catch{}
+  return {itemId,title,imageUrl,sourcePriceYuan:typeof data.sourcePriceYuan==='number'&&Number.isFinite(data.sourcePriceYuan)?data.sourcePriceYuan:null,fallbackSearchUrl,savedAt:Date.now()};
+}
+
 chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   (async()=>{
     try{
       const data=message.data||{};
-      if(sender.tab&&['EXT_GET_CLIENT_INFO','EXT_SYNC_AUTH','EXT_RUN_SOURCING_JOB','EXT_RESUME_SOURCING_JOB','EXT_STOP_SOURCING_JOB'].includes(message.type)){
+      if(sender.tab&&['EXT_GET_CLIENT_INFO','EXT_SYNC_AUTH','EXT_RUN_SOURCING_JOB','EXT_RESUME_SOURCING_JOB','EXT_STOP_SOURCING_JOB','EXT_START_1688_IMAGE_SEARCH'].includes(message.type)){
         const {webBaseUrl}=await cfg();
         const origin=sender.url?new URL(sender.url).origin:'';
         const localWorkbench=['http://127.0.0.1:5173','http://localhost:5173'];
         if(origin!==webBaseUrl&&!(localWorkbench.includes(origin)&&localWorkbench.includes(webBaseUrl)))throw Error('请从扩展中配置的工作台地址操作');
       }
+      if(sender.tab&&['EXT_GET_1688_TARGET','EXT_GET_1688_IMAGE_DATA','EXT_LINK_1688','EXT_SET_1688_TARGET','EXT_CLEAR_1688_TARGET'].includes(message.type)){
+        let url;try{url=new URL(sender.url||'')}catch{}
+        if(url?.protocol!=='https:'||!/(^|\.)1688\.com$/.test(url.hostname))throw Error('该操作只能从 1688 页面发起');
+      }
       let result;
       switch(message.type){
         case'EXT_GET_CLIENT_INFO':{const c=await cfg();result={version:chrome.runtime.getManifest().version,clientId:c.clientId,operatorName:c.operatorName,authUser:c.authUser||null,hasAuth:Boolean(c.authToken)};break}
-        case'EXT_SYNC_AUTH':{const user=data.user||null,token=data.token||'';await MenswearExtConfig.saveConfig({authToken:token,authUser:user,...(user?.displayName?{operatorName:user.displayName}:{})});sourcingAuthRejected=!token;result={ok:true};break}
+        case'EXT_GET_1688_TARGET':{const c=await cfg();result=c.active1688Target||null;break}
+        case'EXT_GET_1688_IMAGE_DATA':{
+          if(!sender.tab)throw Error('该操作只能从 1688 页面发起');
+          const {active1688Target}=await cfg();
+          if(!active1688Target?.imageUrl)throw Error('当前商品没有可下载的主图');
+          if(active1688Target.itemId!==data.itemId||active1688Target.savedAt!==data.savedAt)throw Error('核价商品已更换，请刷新面板后重试');
+          result=await fetchImageDataUrl(active1688Target.imageUrl);
+          break;
+        }
+        case'EXT_CLEAR_1688_TARGET':
+          await MenswearExtConfig.saveConfig({active1688Target:null},data.itemId?data:undefined);result=null;break;
+        case'EXT_SET_1688_TARGET':{const target=normalize1688Target(data);await MenswearExtConfig.saveConfig({active1688Target:target});result=target;break}
+        case'EXT_START_1688_IMAGE_SEARCH':{
+          const target=normalize1688Target(data);
+          await MenswearExtConfig.saveConfig({active1688Target:target});
+          const image=await fetchImageDataUrl(target.imageUrl).catch(()=>({imageDataUrl:'',mimeType:''}));
+          const tab=await chrome.tabs.create({url:IMAGE_SEARCH_1688_URL,active:true});
+          if(!tab?.id)throw Error('无法打开 1688 图搜页面');
+          await waitForTab(tab.id,0).catch(()=>{});
+          const current=(await cfg()).active1688Target;
+          if(current?.itemId===target.itemId&&current.savedAt===target.savedAt){
+            await send1688ImageSearch(tab.id,{type:'CONTENT_RUN_1688_IMAGE_SEARCH',data:{target,imageDataUrl:image.imageDataUrl,mimeType:image.mimeType,fallbackSearchUrl:target.fallbackSearchUrl}}).catch(()=>{});
+          }
+          result={started:true};
+          break;
+        }
+        case'EXT_SYNC_AUTH':{
+          const user=data.user||null,token=data.token||'',current=await cfg();
+          const accountChanged=!token||current.authUser?.id!==user?.id;
+          await MenswearExtConfig.saveConfig({authToken:token,authUser:user,...(user?.displayName?{operatorName:user.displayName}:{}),...(accountChanged?{active1688Target:null}:{})});
+          sourcingAuthRejected=!token;result={ok:true};break;
+        }
         case'EXT_GET_SOURCING_STATUS':result={...sourcingState};break;
         case'EXT_RUN_SOURCING_JOB':case'EXT_RESUME_SOURCING_JOB':
           if(!data.jobId)throw Error('缺少任务ID');
@@ -48,10 +149,25 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
           if(data.autoEvaluate)result=await api('/api/items/'+result.id+'/evaluate',{method:'POST',body:JSON.stringify({depth:'FLASH'})});
           break;
         case'EXT_IMPORT_ITEMS':result=await api('/api/items/import',{method:'POST',body:JSON.stringify({format:'json',items:data.items})});break;
-        case'EXT_LINK_1688':
-          await api('/api/items/'+data.id+'/sources',{method:'POST',body:JSON.stringify(data.source)});
-          result=data.priceYuan!=null?await api('/api/items/'+data.id,{method:'PATCH',body:JSON.stringify({supplyPriceYuan:data.priceYuan,supplyUrl1688:data.url})}):await api('/api/items/'+data.id);
+        case'EXT_LINK_1688':{
+          const requestConfig=await cfg();
+          const target=requestConfig.active1688Target;
+          const matchesTarget=target?.itemId===data.id;
+          if(data.targetSavedAt!=null&&(!matchesTarget||target.savedAt!==data.targetSavedAt))throw Error('核价商品已更换，请刷新面板后重试');
+          const route='/api/items/'+encodeURIComponent(data.id);
+          const offer=new URL(data.url);
+          if(offer.origin!=='https://detail.1688.com'||!offer.pathname.startsWith('/offer/'))throw Error('请输入有效的 1688 货源链接');
+          if(!Number.isFinite(data.priceYuan)||data.priceYuan<=0)throw Error('请输入大于 0 的有效供货价');
+          const source=await api(route+'/sources',{method:'POST',body:JSON.stringify({...data.source,platform:'1688',url:offer.href,priceYuan:data.priceYuan})},requestConfig);
+          try{
+            result=await api(route,{method:'PATCH',body:JSON.stringify({supplyPriceYuan:data.priceYuan,supplyUrl1688:offer.href})},requestConfig);
+          }catch(error){
+            if(source?.id)await api(route+'/sources/'+encodeURIComponent(source.id),{method:'DELETE'},requestConfig).catch(()=>{});
+            throw error;
+          }
+          if(data.clearTarget!==false&&matchesTarget)await MenswearExtConfig.saveConfig({active1688Target:null},target);
           break;
+        }
         case'EXT_LIST_SHOPS':result=await api('/api/shops');break;
         case'EXT_ADD_SHOP':result=await api('/api/shops',{method:'POST',body:JSON.stringify(data.shop)});break;
         case'EXT_GET_PATROL_STATE':result=state;break;
@@ -104,14 +220,14 @@ async function openActivePanel(){
   return {opened:true};
 }
 
-function waitForTab(tabId){
+function waitForTab(tabId,settleMs=3500){
   return new Promise((resolve,reject)=>{
     let done=false;
     const finish=error=>{if(done)return;done=true;clearTimeout(timer);chrome.tabs.onUpdated.removeListener(listener);error?reject(error):resolve()};
     const listener=(id,info)=>{if(id===tabId&&info.status==='complete')finish()};
     const timer=setTimeout(()=>finish(Error('店铺页面加载超时，请检查登录状态后重试')),25000);
     chrome.tabs.onUpdated.addListener(listener);chrome.tabs.get(tabId).then(tab=>{if(tab.status==='complete')finish()},finish);
-  }).then(()=>new Promise(resolve=>setTimeout(resolve,3500)));
+  }).then(()=>settleMs?new Promise(resolve=>setTimeout(resolve,settleMs)):undefined);
 }
 
 async function runSourcingJob(jobId){

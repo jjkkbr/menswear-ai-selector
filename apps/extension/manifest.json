@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "男装 AI 选品助手",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "淘宝/天猫搜索页、店铺页与详情页批量收品，及 1688 货源一键关联至男装 AI 选品中枢",
   "permissions": [
     "storage",
@@ -20,7 +20,9 @@
     "https://*.taobao.com/*",
     "https://*.tmall.com/*",
     "https://*.1688.com/*",
-    "https://*.tmall.hk/*"
+    "https://*.tmall.hk/*",
+    "https://*.alicdn.com/*",
+    "https://*.tbcdn.cn/*"
   ],
   "background": {
     "service_worker": "background.js"

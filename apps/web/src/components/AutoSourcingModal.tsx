@@ -64,7 +64,8 @@ export default function AutoSourcingModal({open,onClose,onPoolUpdated,onOpenExte
     finally{setBusy(false)}
   };
   if(!open)return null;
-  const isolated=(version.startsWith('0.4.')||version.startsWith('0.5.'))&&!!extClientId,legacy=version.startsWith('0.3.'),ready=isolated||legacy;
+  const versionParts=version.match(/^(\d+)\.(\d+)\.(\d+)/),major=versionParts?Number(versionParts[1]):0,minor=versionParts?Number(versionParts[2]):0;
+  const isolated=!!versionParts&&!!extClientId&&(major>0||(major===0&&minor>=4)),legacy=version.startsWith('0.3.'),ready=isolated||legacy;
   const extensionOutdated=!!version&&!!extensionMeta?.available&&version!==extensionMeta.version;
   const visibleJobs=mineOnly&&extClientId?jobs.filter(task=>task.clientId===extClientId):jobs;
   const job=detail?.job.id===id&&(!mineOnly||!extClientId||detail.job.clientId===extClientId)?detail.job:undefined;

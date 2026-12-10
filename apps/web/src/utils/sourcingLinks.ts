@@ -14,3 +14,7 @@ export function build1688SearchUrl(title: string): string {
   return `https://s.1688.com/selloffer/offer_search.htm?keywords=${encodeURIComponent(extractClean1688Keyword(title))}`;
 }
 
+
+export function build1688ImageSearchPageUrl():string {
+  return 'https://s.1688.com/youyuan/index.htm';
+}

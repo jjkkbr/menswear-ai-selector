@@ -17,7 +17,7 @@ test('Chinese dates and all adapter functions',()=>{const now=new Date('2026-12-
 test('SEM search and advertising links',()=>{assert.equal(taobao.isSearchPage('https://uland.taobao.com/sem/tbsearch?keyword=%E6%B5%81%E8%A1%8C%E7%94%B7%E8%A3%85'),true);assert.equal(taobao.isCandidateProductHref('https://click.simba.taobao.com/cc_im?p=123'),true)});
 test('SEM lazy image card extraction',()=>{const old=globalThis.document;try{const link={href:'//click.simba.taobao.com/cc_im?p=123',textContent:'夏季商务休闲男装',getAttribute:()=>null};const card={innerText:'夏季商务休闲男装\n¥99.90\n1万+人付款\n安吉工作室',querySelectorAll:()=>[link],querySelector:s=>s==='img'?{getAttribute:k=>k==='data-src'?'//img.alicdn.com/a.jpg':null}:s==='[title]'?{getAttribute:()=> '夏季商务休闲男装'}:null};globalThis.document={querySelectorAll:s=>s==='a[href]'?[]:[card]};const items=taobao.extractSearchProducts();assert.equal(items.length,1);assert.equal(items[0].sourcePriceYuan,99.9);assert.equal(items[0].totalSales,10000);assert.equal(items[0].shopName,'安吉工作室');assert.equal(items[0].imageUrl,'https://img.alicdn.com/a.jpg');assert.match(items[0].productUrl,/^https:/)}finally{globalThis.document=old}});
 
-test('build Taobao search URL and workbench bridge manifest',async()=>{assert.equal(taobao.buildSearchUrl('秋冬男装 夹克','sale-desc'),'https://s.taobao.com/search?q=%E7%A7%8B%E5%86%AC%E7%94%B7%E8%A3%85%20%E5%A4%B9%E5%85%8B&sort=sale-desc');const manifest=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../manifest.json',import.meta.url),'utf8'));assert.ok(manifest.permissions.includes('alarms'));for(const origin of ['http://127.0.0.1:5173/*','http://localhost:5173/*'])assert.ok(manifest.content_scripts.some(x=>x.js?.includes('workbench-bridge.js')&&x.matches.includes(origin)));});
+test('build Taobao search URL and workbench bridge manifest',async()=>{assert.equal(taobao.buildSearchUrl('秋冬男装 夹克','sale-desc'),'https://s.taobao.com/search?q=%E7%A7%8B%E5%86%AC%E7%94%B7%E8%A3%85%20%E5%A4%B9%E5%85%8B&sort=sale-desc');const manifest=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../manifest.json',import.meta.url),'utf8'));assert.ok(manifest.permissions.includes('alarms'));assert.ok(manifest.host_permissions.includes('https://*.alicdn.com/*'));assert.ok(manifest.host_permissions.includes('https://*.tbcdn.cn/*'));for(const origin of ['http://127.0.0.1:5173/*','http://localhost:5173/*'])assert.ok(manifest.content_scripts.some(x=>x.js?.includes('workbench-bridge.js')&&x.matches.includes(origin)));});
 test('background imports shared Taobao URL builder',async()=>{const {readFile}=await import('node:fs/promises');assert.match(await readFile(new URL('../background.js',import.meta.url),'utf8'),/importScripts\('adapters\/taobao.js'\)/)});
 test('extension assigns and preserves a stable client id',async()=>{
   const {readFile}=await import('node:fs/promises');
@@ -39,6 +39,9 @@ test('extension assigns and preserves a stable client id',async()=>{
   assert.equal(updated.clientId,first.clientId);
   assert.equal(updated.authToken,'session-token');
   assert.deepEqual({...updated.authUser},authUser);
+  const activeTarget={itemId:'item-1',title:'秋冬男装夹克',imageUrl:'/api/images/item-1.jpg',sourcePriceYuan:99,fallbackSearchUrl:'https://s.1688.com/selloffer/offer_search.htm?keywords=x',savedAt:123};
+  await popup.MenswearExtConfig.saveConfig({active1688Target:activeTarget});
+  assert.deepEqual({...((await worker.MenswearExtConfig.getConfig()).active1688Target)},activeTarget);
   assert.equal((await worker.MenswearExtConfig.getConfig()).apiBaseUrl,'http://192.168.1.10:3100');
   assert.equal((await worker.MenswearExtConfig.getConfig()).authToken,'session-token');
   assert.equal((await worker.MenswearExtConfig.getConfig()).operatorName,'小林');
@@ -47,9 +50,10 @@ test('extension assigns and preserves a stable client id',async()=>{
   assert.equal((await restarted.MenswearExtConfig.getConfig()).clientId,first.clientId);
   assert.equal((await restarted.MenswearExtConfig.getConfig()).authToken,'session-token');
   assert.deepEqual({...((await restarted.MenswearExtConfig.getConfig()).authUser)},authUser);
+  assert.deepEqual({...((await restarted.MenswearExtConfig.getConfig()).active1688Target)},activeTarget);
   assert.equal(generated,1);
   const manifest=JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
-  assert.equal(manifest.version,'0.5.0');
+  assert.equal(manifest.version,'0.6.0');
 });
 
 
@@ -59,7 +63,7 @@ test('workbench auth sync is origin-checked and updates extension client info',a
   const backgroundSource=await readFile(new URL('../background.js',import.meta.url),'utf8');
   const saved={},listeners=[];
   const storage={local:{get:async defaults=>Object.fromEntries(Object.entries(defaults).map(([key,value])=>[key,saved[key]??value])),set:async value=>Object.assign(saved,value)}};
-  const chrome={storage,runtime:{onMessage:{addListener:fn=>listeners.push(fn)},getManifest:()=>({version:'0.5.0'}),sendMessage:async()=>({ok:true})},alarms:{create(){},onAlarm:{addListener(){}}}};
+  const chrome={storage,runtime:{onMessage:{addListener:fn=>listeners.push(fn)},getManifest:()=>({version:'0.6.0'}),sendMessage:async()=>({ok:true})},alarms:{create(){},onAlarm:{addListener(){}}}};
   const worker={chrome,URL,crypto:{randomUUID:()=> '12345678-abcd-ef01-2345-6789abcdef01'},fetch:async()=>({ok:true,status:200,json:async()=>({})}),importScripts(){}};
   vm.runInNewContext(configSource,worker);
   vm.runInNewContext(backgroundSource,worker);
@@ -74,5 +78,99 @@ test('workbench auth sync is origin-checked and updates extension client info',a
   assert.equal(info.ok,true);
   assert.equal(info.data.hasAuth,true);
   assert.deepEqual({...info.data.authUser},user);
-  assert.equal(info.data.version,'0.5.0');
+  assert.equal(info.data.version,'0.6.0');
+});
+
+
+test('1688 detail prefers valid price nodes and rejects blank titles or invalid prices',()=>{
+  const oldDocument=globalThis.document,oldLocation=globalThis.location;
+  try{
+    const title={textContent:'  秋冬商务男装夹克  '},shop={textContent:'优质工厂'},price={textContent:'¥ 128.50'};
+    globalThis.location={href:'https://detail.1688.com/offer/1.html',hostname:'detail.1688.com'};
+    globalThis.document={title:'详情页',body:{innerText:'活动价 ￥999'},querySelector:selector=>selector==='h1'?title:selector.includes('company-name')?shop:null,querySelectorAll:selector=>selector.includes('price-text')?[price]:[]};
+    const detail=a1688.extractOfferDetail();
+    assert.equal(detail.title,'秋冬商务男装夹克');
+    assert.equal(detail.shopName,'优质工厂');
+    assert.equal(detail.priceYuan,128.5);
+    globalThis.document={title:' ',body:{innerText:'¥0'},querySelector:()=>null,querySelectorAll:()=>[]};
+    assert.equal(a1688.extractOfferDetail().title,'');
+    assert.equal(a1688.extractOfferDetail().priceYuan,undefined);
+  }finally{globalThis.document=oldDocument;globalThis.location=oldLocation}
+});
+
+test('1688 image-search supplier cards are extracted once per offer URL',()=>{
+  const oldDocument=globalThis.document,oldLocation=globalThis.location;
+  try{
+    const makeCard=(title,price,shop)=>({innerText:title+' '+price+' '+shop,querySelector:selector=>selector.includes('title')?{textContent:title}:selector.includes('company-name')||selector.includes('shop-name')?{textContent:shop}:null,querySelectorAll:selector=>selector.includes('price-text')?[{textContent:price}]:[]});
+    const first=makeCard('男士秋冬夹克','¥ 68.80','杭州工厂');
+    const second=makeCard('商务针织外套','￥0','宁波工厂');
+    const anchor=(href,card)=>({href,getAttribute:()=>href,closest:selector=>selector==='.sm-offer-item'?card:null,parentElement:card,textContent:card.innerText});
+    const anchors=[anchor('https://detail.1688.com/offer/11.html',first),anchor('https://detail.1688.com/offer/11.html?tracking=duplicate',first),anchor('https://detail.1688.com/offer/12.html',second)];
+    globalThis.location={href:'https://s.1688.com/youyuan/index.htm'};
+    globalThis.document={querySelectorAll:()=>anchors};
+    const suppliers=a1688.extractSearchSuppliers(20);
+    assert.equal(suppliers.length,2);
+    assert.equal(suppliers[0].priceYuan,68.8);
+    assert.equal(suppliers[0].shopName,'杭州工厂');
+    assert.equal(suppliers[1].priceYuan,undefined);
+    assert.match(suppliers[1].url,/offer\/12/);
+    assert.deepEqual(a1688.extractSearchSuppliers(1).map(item=>item.title),['男士秋冬夹克']);
+  }finally{globalThis.document=oldDocument;globalThis.location=oldLocation}
+});
+
+
+test('1688 image search persists its active target and enforces the workbench origin',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const configSource=await readFile(new URL('../config.js',import.meta.url),'utf8');
+  const backgroundSource=await readFile(new URL('../background.js',import.meta.url),'utf8');
+  const saved={},listeners=[],created=[],tabMessages=[],fetchCalls=[];
+  const storage={local:{get:async defaults=>Object.fromEntries(Object.entries(defaults).map(([key,value])=>[key,saved[key]??value])),set:async value=>Object.assign(saved,value)}};
+  const chrome={storage,runtime:{onMessage:{addListener:listener=>listeners.push(listener)},getManifest:()=>({version:'0.6.0'}),sendMessage:async()=>({ok:true})},alarms:{create(){},onAlarm:{addListener(){}}},tabs:{create:async options=>{created.push(options);return {id:77,status:'complete'}},onUpdated:{addListener(){},removeListener(){}},get:async()=>({id:77,status:'complete',url:'https://s.1688.com/youyuan/index.htm'}),sendMessage:async(id,message)=>{tabMessages.push({id,message});return {ok:true}},update:async()=>{}},scripting:{insertCSS:async()=>{},executeScript:async()=>{}}};
+  const worker={chrome,URL,Date,AbortSignal,Uint8Array,btoa,crypto:{randomUUID:()=> '12345678-abcd-ef01-2345-6789abcdef01'},fetch:async(url,options={})=>{fetchCalls.push({url,options});return {ok:true,status:200,headers:{get:name=>name==='content-type'?'image/jpeg':null},arrayBuffer:async()=>Uint8Array.from([1,2,3]).buffer,json:async()=>({})}},setTimeout:(callback,delay)=>globalThis.setTimeout(callback,delay>=20000?delay:0),clearTimeout:globalThis.clearTimeout,importScripts(){}};
+  vm.runInNewContext(configSource,worker);vm.runInNewContext(backgroundSource,worker);
+  const send=(message,sender={tab:{id:1},url:'http://127.0.0.1:5173/'})=>new Promise(resolve=>listeners[0](message,sender,resolve));
+  await worker.MenswearExtConfig.saveConfig({authToken:'test-token'});
+  const started=await send({type:'EXT_START_1688_IMAGE_SEARCH',data:{itemId:'item-1',title:'秋冬男装夹克',imageUrl:'/api/images/item-1.jpg',sourcePriceYuan:99,fallbackSearchUrl:'https://s.1688.com/selloffer/offer_search.htm?keywords=x'}});
+  assert.equal(started.ok,true);assert.equal(created.length,1);assert.equal(created[0].url,'https://s.1688.com/youyuan/index.htm');assert.equal(created[0].active,true);
+  assert.equal(saved.active1688Target.itemId,'item-1');assert.equal(typeof saved.active1688Target.savedAt,'number');
+  assert.equal(fetchCalls[0].url,'http://127.0.0.1:3100/api/images/item-1.jpg');
+  assert.equal(fetchCalls[0].options.headers.Authorization,'Bearer test-token');
+  assert.equal(tabMessages[0].message.type,'CONTENT_RUN_1688_IMAGE_SEARCH');
+  assert.match(tabMessages[0].message.data.imageDataUrl,/^data:image\/jpeg;base64,/);
+  const current=await send({type:'EXT_GET_1688_TARGET'},{ });assert.equal(current.data.itemId,'item-1');
+  const forbidden=await send({type:'EXT_START_1688_IMAGE_SEARCH',data:{itemId:'bad',title:'x'}},{tab:{id:2},url:'https://attacker.example/'});
+  assert.equal(forbidden.ok,false);assert.equal(created.length,1);
+  const imageData=await send({type:'EXT_GET_1688_IMAGE_DATA',data:{itemId:current.data.itemId,savedAt:current.data.savedAt}},{tab:{id:77},url:'https://s.1688.com/youyuan/index.htm'});
+  assert.equal(imageData.ok,true);assert.match(imageData.data.imageDataUrl,/^data:image\/jpeg;base64,/);
+  const cleared=await send({type:'EXT_CLEAR_1688_TARGET'},{tab:{id:77},url:'https://s.1688.com/youyuan/index.htm'});
+  assert.equal(cleared.ok,true);assert.equal(saved.active1688Target,null);
+  assert.equal((await send({type:'EXT_GET_1688_TARGET'},{})).data,null);
+});
+
+test('1688 link returns updated pricing and clears the target unless retained',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const configSource=await readFile(new URL('../config.js',import.meta.url),'utf8');
+  const backgroundSource=await readFile(new URL('../background.js',import.meta.url),'utf8');
+  const saved={},listeners=[],calls=[];
+  const storage={local:{get:async defaults=>Object.fromEntries(Object.entries(defaults).map(([key,value])=>[key,saved[key]??value])),set:async value=>Object.assign(saved,value)}};
+  const item={id:'item-2',pricing:{suggestedPddPriceYuan:118.4,netProfitBeforeAdsYuan:59.56,breakEvenRoi:1.99}};
+  const chrome={storage,runtime:{onMessage:{addListener:listener=>listeners.push(listener)},getManifest:()=>({version:'0.6.0'}),sendMessage:async()=>({ok:true})},alarms:{create(){},onAlarm:{addListener(){}}}};
+  const worker={chrome,URL,Date,Uint8Array,crypto:{randomUUID:()=> '12345678-abcd-ef01-2345-6789abcdef01'},fetch:async(url,options)=>{calls.push({url,options});return {ok:true,status:201,json:async()=>item}},setTimeout,clearTimeout,importScripts(){}};
+  vm.runInNewContext(configSource,worker);vm.runInNewContext(backgroundSource,worker);
+  const send=message=>new Promise(resolve=>listeners[0](message,{},resolve));
+  const target={itemId:'item-2',title:'男装',savedAt:123};
+  await worker.MenswearExtConfig.saveConfig({active1688Target:target});
+  const payload={id:'item-2',targetSavedAt:123,url:'https://detail.1688.com/offer/2.html',priceYuan:30,source:{title:'男装',shopName:'工厂'}};
+  const stale=await send({type:'EXT_LINK_1688',data:{...payload,targetSavedAt:122}});
+  assert.equal(stale.ok,false);assert.equal(calls.length,0);
+  const linked=await send({type:'EXT_LINK_1688',data:payload});
+  assert.equal(linked.ok,true);assert.deepEqual(linked.data.pricing,item.pricing);assert.equal(saved.active1688Target,null);
+  assert.equal(calls.length,2);assert.equal(calls[1].options.method,'PATCH');
+  assert.deepEqual(JSON.parse(calls[1].options.body),{supplyPriceYuan:30,supplyUrl1688:'https://detail.1688.com/offer/2.html'});
+  await worker.MenswearExtConfig.saveConfig({active1688Target:target});
+  const retained=await send({type:'EXT_LINK_1688',data:{...payload,clearTarget:false}});
+  assert.equal(retained.ok,true);assert.equal(saved.active1688Target.itemId,'item-2');
+  const newer={itemId:'item-3',title:'另一款',savedAt:124};
+  await Promise.all([worker.MenswearExtConfig.saveConfig({active1688Target:newer}),worker.MenswearExtConfig.saveConfig({active1688Target:null},target)]);
+  assert.equal(saved.active1688Target.itemId,'item-3');
 });

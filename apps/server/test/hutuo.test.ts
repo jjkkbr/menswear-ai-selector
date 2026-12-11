@@ -221,6 +221,48 @@ test('submits crawler links, returns parsed detail, and writes only a Hutuo draf
   expect(new SelectionRepo(db).get(itemId)).toMatchObject({ hutuoDraftId: '789', hutuoPushedAt: expect.any(String) });
 });
 
+test('normalizes Taobao ad redirect URLs before crawler submission', async () => {
+  await saveTestConfig();
+  const calls = installHutuoMock(url => {
+    if (url.pathname.endsWith('/taobao/product-crawler/taobao_product_crawler_add')) return json({ code: 0, data: { id: 'server-crawler-id' } });
+    return json({ code: 0, data: {} });
+  });
+  const response = await app.inject({ method: 'POST', url: '/api/hutuo/crawler/submit', headers: ownerHeaders, payload: {
+    url: 'https://mclick.simba.taobao.com/cc_im?p=foo&id=1030131007829&spm=a21n57.1.item.9',
+  } });
+  expect(response.statusCode).toBe(202);
+  expect(JSON.parse(String(calls.find(call => call.url.pathname.endsWith('/taobao/product-crawler/taobao_product_crawler_add'))?.init.body)).url)
+    .toBe('https://item.taobao.com/item.htm?id=1030131007829');
+  expect(response.json().externalId).toBe('1030131007829');
+});
+
+test('removes tracking parameters from normalized Tmall crawler URLs', async () => {
+  await saveTestConfig();
+  const calls = installHutuoMock(url => {
+    if (url.pathname.endsWith('/taobao/product-crawler/taobao_product_crawler_add')) return json({ code: 0, data: { id: 'server-crawler-id' } });
+    return json({ code: 0, data: {} });
+  });
+  const response = await app.inject({ method: 'POST', url: '/api/hutuo/crawler/submit', headers: ownerHeaders, payload: {
+    url: 'https://detail.tmall.com/item.htm?id=99887766&spm=foo&utparam=bar',
+  } });
+  expect(response.statusCode).toBe(202);
+  expect(JSON.parse(String(calls.find(call => call.url.pathname.endsWith('/taobao/product-crawler/taobao_product_crawler_add'))?.init.body)).url)
+    .toBe('https://detail.tmall.com/item.htm?id=99887766');
+});
+
+test('returns a readable bad request when Hutuo rejects the crawler URL', async () => {
+  await saveTestConfig();
+  installHutuoMock(url => {
+    if (url.pathname.endsWith('/taobao/product-crawler/taobao_product_crawler_add')) return json({ code: 0, data: { some_num: 0, err_url: '不支持的链接格式' } });
+    return json({ code: 0, data: {} });
+  });
+  const response = await app.inject({ method: 'POST', url: '/api/hutuo/crawler/submit', headers: ownerHeaders, payload: {
+    url: 'https://item.taobao.com/item.htm?id=99887766',
+  } });
+  expect(response.statusCode).toBe(400);
+  expect(response.json().error).toContain('不支持的链接格式');
+});
+
 test('treats an unsupported draft page as a successful connection with pool fallback', async () => {
   await saveTestConfig();
   installHutuoMock(url => {

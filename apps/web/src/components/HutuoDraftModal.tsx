@@ -10,6 +10,10 @@ type MaterialRow = { name: string; rate: string };
 const defaultSizes = ["M", "L", "XL", "2XL", "3XL"];
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const text = (value: unknown) => value == null ? "" : String(value).trim();
+function formatCrawlerError(cause: unknown): string {
+  const raw = cause instanceof Error ? cause.message.replace(/^请求失败：/, '').trim() : '';
+  return raw || '互拓抓取未就绪';
+}
 function dictionaryOptions(rows: HutuoDictionaryEntry[] = []) {
   return rows.map(row => ({ value: text(row.value ?? row.label ?? row.name), label: text(row.label ?? row.name ?? row.value) })).filter(item => item.value);
 }
@@ -217,8 +221,7 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
       setCrawlerMessage("互拓抓取暂未就绪，你仍可直接补齐资料并提交互拓 ERP");
     } catch (cause) {
       setCrawlerWarning(true);
-      const reason = cause instanceof Error && cause.message.includes("403") ? "互拓爬虫暂未授权" : "互拓抓取未就绪";
-      setCrawlerMessage(reason + "，你仍可直接下方补齐资料并提交互拓 ERP");
+      setCrawlerMessage(formatCrawlerError(cause) + '，你仍可直接下方补齐资料并提交互拓 ERP');
     } finally { setPolling(false); }
   }
 
@@ -231,8 +234,7 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
       await pollCrawler(result.externalId, true);
     } catch (cause) {
       setCrawlerWarning(true);
-      const reason = cause instanceof Error && cause.message.includes("403") ? "互拓爬虫暂未授权" : "互拓抓取未就绪";
-      setCrawlerMessage(reason + "，你仍可直接下方补齐资料并提交互拓 ERP");
+      setCrawlerMessage(formatCrawlerError(cause) + '，你仍可直接下方补齐资料并提交互拓 ERP');
     }
   }
 

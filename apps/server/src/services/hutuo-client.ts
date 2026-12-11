@@ -404,16 +404,44 @@ export async function getHutuoCategoryControls(target: HutuoTarget, categoryType
   const categoryGroups = Array.isArray(categoryData) ? categoryData : categoryData?.children ?? categoryData?.groups ?? [];
   return { category: categoryData, categoryGroups, dynamicControls };
 }
-export async function submitHutuoCrawler(target: HutuoTarget, input: { url: string; articleNo?: string; supplierName?: string }) {
-  if (/[\r\n]/.test(input.url)) throw Object.assign(new Error('商品链接不能包含换行符'), { statusCode: 400 });
+export function normalizeHutuoCrawlerUrl(rawUrl: string) {
+  if (/[\r\n]/.test(rawUrl)) throw Object.assign(new Error('商品链接不能包含换行符'), { statusCode: 400 });
   let url: URL;
-  try { url = new URL(input.url); } catch { throw Object.assign(new Error('商品链接格式无效'), { statusCode: 400 }); }
+  try { url = new URL(rawUrl); } catch { throw Object.assign(new Error('商品链接格式无效'), { statusCode: 400 }); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Object.assign(new Error('仅支持有效的 HTTP(S) 商品链接'), { statusCode: 400 });
+  const isTaobaoOrTmall = /(?:^|\.)(?:taobao|tmall)\.com$/i.test(url.hostname);
+  let itemId = url.searchParams.get('id')?.trim() ?? '';
+  if (!itemId) {
+    for (const parameter of ['url', 'target_url']) {
+      const nestedUrl = url.searchParams.get(parameter);
+      if (!nestedUrl) continue;
+      try {
+        itemId = new URL(nestedUrl).searchParams.get('id')?.trim() ?? '';
+        if (itemId) break;
+      } catch {}
+    }
+  }
+  if (isTaobaoOrTmall && /^\d+$/.test(itemId)) {
+    const isTmall = /(?:^|\.)tmall\.com$/i.test(url.hostname);
+    const normalizedUrl = isTmall
+      ? 'https://detail.tmall.com/item.htm?id=' + itemId
+      : 'https://item.taobao.com/item.htm?id=' + itemId;
+    return { normalizedUrl, externalId: itemId };
+  }
+  return { normalizedUrl: rawUrl, externalId: url.searchParams.get('id')?.trim() || '' };
+}
+
+export async function submitHutuoCrawler(target: HutuoTarget, input: { url: string; articleNo?: string; supplierName?: string }) {
+  const { normalizedUrl, externalId: parsedId } = normalizeHutuoCrawlerUrl(input.url);
   const response = await request(target, 'POST', '/taobao/product-crawler/taobao_product_crawler_add', {
-    body: { url: input.url, article_no: input.articleNo ?? "", supplier_name: input.supplierName ?? "" },
+    body: { url: normalizedUrl, article_no: input.articleNo ?? '', supplier_name: input.supplierName ?? '' },
   });
-  const data = dataOf(response), externalId = url.searchParams.get('id') || text(first(data?.externalId, data?.id, response.body.externalId));
-  return { ...data, externalId };
+  const data = dataOf(response);
+  if (data && typeof data === 'object' && text((data as any).err_url)) {
+    throw Object.assign(new Error('互拓爬虫无法解析该商品链接：' + text((data as any).err_url)), { statusCode: 400 });
+  }
+  const externalId = parsedId || text(first(data?.externalId, data?.id, response.body.externalId));
+  return { ...data, externalId, normalizedUrl };
 }
 export async function getHutuoCrawlerDetail(target: HutuoTarget, externalId: string) {
   const [detail, images] = await Promise.all([

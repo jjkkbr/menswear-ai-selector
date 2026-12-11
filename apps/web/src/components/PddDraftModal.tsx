@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle, FolderOpen, Package, Plus, Search, Sparkles, X } from 'lucide-react';
 import { api, type HutuoPoolProductDetail, type HutuoPoolProductSummary, type SelectionItem } from '../api/client';
+import HutuoAccountModal, { HutuoAccountStatus, useHutuoAccountStatus } from './HutuoAccountModal';
 import { startPddDraftFill } from '../api/extension-bridge';
 import { computePddDraftPrices, countPddTitleUnits, parseLocalAssetFolder, pddAssetRoles, round2, trimPddTitle } from '../utils/pddDraftPack';
 import { buildHutuoPddStageAssets, mapHutuoPoolToPddForm } from '../utils/hutuoHelpers';
@@ -99,6 +100,8 @@ function PddDraftForm({ item, onClose, onStarted, onOpenExtensionGuide }: Omit<P
   const [folder, setFolder] = useState('');
   const [pack, setPack] = useState(() => parseLocalAssetFolder<File>([]));
   const [sourceTab, setSourceTab] = useState<'local' | 'hutuo'>('local');
+  const { binding, setBinding, unavailable } = useHutuoAccountStatus(sourceTab === 'hutuo');
+  const [accountOpen, setAccountOpen] = useState(false);
   const [hutuoQuery, setHutuoQuery] = useState(item.hutuoProductNo ?? '');
   const [hutuoResults, setHutuoResults] = useState<HutuoPoolProductSummary[]>([]);
   const [hutuoDetail, setHutuoDetail] = useState<HutuoPoolProductDetail | null>(null);
@@ -277,7 +280,7 @@ function PddDraftForm({ item, onClose, onStarted, onOpenExtensionGuide }: Omit<P
   }
 
   const counts = pack.counts;
-  return <dialog ref={dialog} className="pdd-draft-dialog" aria-labelledby={headingId}
+  return <><dialog ref={dialog} className="pdd-draft-dialog" aria-labelledby={headingId}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <form onSubmit={start} className="pdd-draft-form">
       <header className="pdd-draft-header">
@@ -319,6 +322,7 @@ function PddDraftForm({ item, onClose, onStarted, onOpenExtensionGuide }: Omit<P
             </div>}
           </section>}
           {sourceTab === 'hutuo' && <section className="pdd-assets hutuo-pool-panel">
+            <HutuoAccountStatus binding={binding} unavailable={unavailable} disabled={Boolean(busy) || hutuoSearchBusy} onOpen={() => setAccountOpen(true)} />
             <div className="pdd-title-row"><strong>互拓产品池</strong><div className="pdd-actions"><input className="input hutuo-pool-search" value={hutuoQuery} onChange={event => setHutuoQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void searchHutuo(); } }} placeholder="款式编码、货号或款式名" /><button className="button secondary" type="button" disabled={hutuoSearchBusy || !hutuoQuery.trim()} onClick={() => void searchHutuo()}><Search size={15} />{hutuoSearchBusy ? '搜索中…' : '搜索互拓产品池'}</button></div></div>
             {hutuoResults.length > 0 && <div className="hutuo-pool-results">{hutuoResults.map(product => <div className="hutuo-pool-result" key={product.id}>{product.mainPic && <img src={product.mainPic} alt="" loading="lazy" />}<div><b>{product.productNo || product.articleNo}</b><div>{product.productName}</div><small>{product.productTypeName} · 成本 ¥{product.talkCost ?? product.payment ?? '—'} · {product.publicPic ? '有公版图' : '无公版图'}</small></div><button className="button secondary" type="button" disabled={busy === 'hutuo'} onClick={() => void chooseHutuoProduct(product)}>{busy === 'hutuo' ? '读取中…' : '选用此款'}</button></div>)}</div>}
             {hutuoDetail && hutuoMapping && <div className="hutuo-pool-selected"><div className="pdd-title-row"><strong>已选：{hutuoDetail.productNo} · {hutuoDetail.productName}</strong><span className="badge">{hutuoDetail.publicPic ? '公版图已关联' : '暂无公版图'}</span></div><div className="pdd-tag-list">{['方图 ' + hutuoMapping.counts.carousel + ' 张', '长图 ' + hutuoMapping.counts.longImg + ' 张', '白底图 ' + hutuoMapping.counts.whiteBg + ' 张', 'SKU ' + hutuoMapping.counts.sku + ' 色', '详情图 ' + hutuoMapping.counts.detail + ' 张', '尺码图/洗水唛 ' + hutuoMapping.counts.packLabel + ' 张', ...(hutuoMapping.counts.fallback ? ['主图兜底 ' + hutuoMapping.counts.fallback + ' 张'] : [])].map(text => <span className="chip" key={text}>{text}</span>)}</div><div className="hutuo-image-preview">{hutuoStageAssets.slice(0, 10).map(asset => <img key={asset.role + asset.url} src={asset.url} alt={asset.label || asset.role} loading="lazy" />)}</div></div>}
@@ -351,5 +355,15 @@ function PddDraftForm({ item, onClose, onStarted, onOpenExtensionGuide }: Omit<P
         </div>
       </footer>
     </form>
-  </dialog>;
+  </dialog>
+  {accountOpen && <HutuoAccountModal initialBinding={binding ?? undefined} onClose={changed => {
+    setAccountOpen(false);
+    if (!changed) return;
+    setBinding(changed);
+    setHutuoResults([]);
+    setHutuoDetail(null);
+    setNotice('');
+    setError('');
+    if (changed.enabled && (changed.bound || changed.usingSharedFallback)) void searchHutuo();
+  }} />}</>;
 }

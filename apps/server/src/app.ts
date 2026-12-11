@@ -17,8 +17,9 @@ import { evaluateItem } from './services/evaluator.js';
 import { exportCsv, normalizeImportItems, parseCsv } from './services/importer.js';
 import { defaultAiConfigPath, getPublicAiConfig, saveAiConfig, testDeepseekConnection } from './services/ai-config.js';
 import { defaultDifyConfigPath, difyConfigPathForAiConfig, getPublicDifyConfig, saveDifyConfig, testDifyConnection } from './services/dify-config.js';
-import { defaultHutuoConfigPath, getPublicHutuoConfig, hutuoConfigPathForAiConfig, saveHutuoConfig } from './services/hutuo-config.js';
+import { defaultHutuoConfigPath, getPublicHutuoConfig, hutuoConfigPathForAiConfig, resolveHutuoRuntimeConfig, saveHutuoConfig } from './services/hutuo-config.js';
 import * as hutuo from './services/hutuo-client.js';
+import { deleteUserHutuoBinding, getUserHutuoBindingPublic, HutuoBindingError, resolveEffectiveHutuoRuntimeConfig, resolveEffectiveHutuoTarget, saveUserHutuoBinding } from './services/hutuo-user-binding.js';
 import { syncDecisionsToDify, syncDecisionToDify, type DecisionSyncEntry } from './services/dify-client.js';
 import { buildExtensionZip, getExtensionMeta, normalizeExtensionOrigin } from './services/extension-packager.js';
 
@@ -26,6 +27,7 @@ declare module 'fastify' {
   interface FastifyRequest {
     user: PublicUser | null;
     sessionToken: string | null;
+    hutuoTarget: Exclude<hutuo.HutuoTarget, string> | null;
   }
 }
 
@@ -154,7 +156,7 @@ app.get('/api/sourcing-jobs',async(req:any)=>{const user=req.user!,clientId=type
 app.get('/api/sourcing-jobs/:id',async(req:any,reply)=>{const job=jobAccess(req,reply,req.params.id);if(!job)return reply;return {job,items:job.importedItemIds.map(id=>repo.get(id)).filter(x=>x!==null).filter(x=>x.ownerUserId===job.ownerUserId).map(item=>itemViewForUser(req.user!,item)).sort((a,b)=>b.overallScore-a.overallScore||b.totalSales-a.totalSales)}});
 app.post('/api/sourcing-jobs',async(req:any,reply)=>{try{const b=z.object({brief:z.string().trim().min(2).max(500),targetCount:z.number().int().min(5).max(80).optional(),maxKeywords:z.number().int().min(1).max(6).optional(),autoEvaluateLimit:z.number().int().min(0).max(30).optional(),autoEvaluateDepth:z.enum(['FLASH','PRO']).optional(),customKeywords:z.array(z.string().max(150)).max(30).optional(),clientId:z.string().trim().max(100).optional(),operatorName:z.string().trim().max(50).optional()}).parse(req.body),user=req.user!;return reply.code(201).send({job:await sourcing.createSourcingJob(db,{...b,ownerUserId:user.id,operatorName:b.operatorName??user.displayName},aiConfigPath,difyConfigPath)})}catch(e){return err(reply,e)}});
 for(const action of ['claim','batch','pause','finish-collection','cancel'])app.post('/api/sourcing-jobs/:id/'+action,async(req:any,reply)=>{try{const id=req.params.id;if(!jobAccess(req,reply,id))return reply;switch(action){case 'claim':{const b=z.object({clientId:z.string().trim().max(100).optional()}).parse(req.body??{});return {job:sourcing.claimSourcingJob(db,id,b.clientId)}}case 'cancel':return {job:sourcing.cancelSourcingJob(db,id)};case 'batch':return await sourcing.ingestSourcingBatch(db,id,z.object({keywordIndex:z.number().int().min(0).optional(),keyword:z.string().max(150).optional(),category:z.string().max(100).optional(),items:z.array(z.unknown()).max(100)}).parse(req.body),imageDir);case 'pause':{const b=z.object({reason:z.string().min(1).max(500),keywordIndex:z.number().int().min(0).optional()}).parse(req.body);return {job:sourcing.pauseSourcingJob(db,id,b.reason,b.keywordIndex)}}default:{const b=z.object({awaitEvaluation:z.boolean().optional()}).parse(req.body??{});return await sourcing.finishSourcingCollection(db,id,{...b,imageDir,aiConfigPath,difyConfigPath})}}}catch(e:any){if(action==='claim'&&e?.statusCode===409)return reply.code(409).send({error:e.message});return err(reply,e)}});
- app.get('/api/health',async(req)=>{const [ai,dify,hutuoConfig,extension]=await Promise.all([getPublicAiConfig(aiConfigPath),getPublicDifyConfig(difyConfigPath),getPublicHutuoConfig(hutuoConfigPath),getExtensionMeta(options.extensionDir)]);return {ok:true,db:'sqlite',aiConfigured:ai.configured,deepseekConfigured:ai.configured,models:{flash:ai.flashModel,pro:ai.proModel},flashModel:ai.flashModel,proModel:ai.proModel,...(req.user?.role==='ADMIN'?{aiSource:ai.source,keyHint:ai.keyHint}:{}),difyConfigured:dify.configured,difyEnabled:dify.enabled,hutuoConfigured:hutuoConfig.configured,hutuoEnabled:hutuoConfig.enabled,extensionVersion:extension.version,stats:{total:req.user?repo.count(ownerFilter(req.user,undefined)):0}};});
+ app.get('/api/health',async(req)=>{const [ai,dify,hutuoConfig,extension]=await Promise.all([getPublicAiConfig(aiConfigPath),getPublicDifyConfig(difyConfigPath),req.user?resolveEffectiveHutuoRuntimeConfig(db,req.user.id,hutuoConfigPath):resolveHutuoRuntimeConfig(hutuoConfigPath),getExtensionMeta(options.extensionDir)]);return {ok:true,db:'sqlite',aiConfigured:ai.configured,deepseekConfigured:ai.configured,models:{flash:ai.flashModel,pro:ai.proModel},flashModel:ai.flashModel,proModel:ai.proModel,...(req.user?.role==='ADMIN'?{aiSource:ai.source,keyHint:ai.keyHint}:{}),difyConfigured:dify.configured,difyEnabled:dify.enabled,hutuoConfigured:hutuoConfig.configured,hutuoEnabled:hutuoConfig.enabled,extensionVersion:extension.version,stats:{total:req.user?repo.count(ownerFilter(req.user,undefined)):0}};});
  app.get('/api/extension/meta',async()=>getExtensionMeta(options.extensionDir));
  app.get('/api/extension/download',async(req:any,reply)=>{
   if(!(await getExtensionMeta(options.extensionDir)).available)return reply.code(404).send({error:'插件目录不可用'});
@@ -185,33 +187,84 @@ for(const action of ['claim','batch','pause','finish-collection','cancel'])app.p
  app.get('/api/hutuo-config',async()=>getPublicHutuoConfig(hutuoConfigPath));
  app.put('/api/hutuo-config',async(req:any,reply)=>{try{return await saveHutuoConfig(hutuoConfigPath,hutuoPatch.parse(req.body));}catch(e){return err(reply,e);}});
  app.post('/api/hutuo-config/test',async(req:any,reply)=>{try{return await hutuo.testHutuoConnection(hutuoConfigPath,hutuoPatch.omit({clearSavedCredentials:true}).parse(req.body??{}));}catch(e){return err(reply,e);}});
- app.get('/api/hutuo/metadata',async(_req,reply)=>{try{return await hutuo.getHutuoMetadata(hutuoConfigPath);}catch(e){return err(reply,e);}});
- app.get('/api/hutuo/suppliers',async(req:any,reply)=>{try{const q=z.object({name:z.string().max(200).default('')}).parse(req.query);return await hutuo.searchHutuoSuppliers(hutuoConfigPath,q.name);}catch(e){return err(reply,e);}});
- app.get('/api/hutuo/colors',async(req:any,reply)=>{try{const q=z.object({colorName:z.string().max(500).default('')}).parse(req.query);return await hutuo.queryHutuoColors(hutuoConfigPath,q.colorName);}catch(e){return err(reply,e);}});
- app.get('/api/hutuo/category-controls',async(req:any,reply)=>{try{const q=z.object({categoryTypeName:z.string().trim().min(1).max(200)}).parse(req.query);return await hutuo.getHutuoCategoryControls(hutuoConfigPath,q.categoryTypeName);}catch(e){return err(reply,e);}});
- app.post('/api/hutuo/crawler/submit',async(req:any,reply)=>{try{const input=z.object({url:z.string().trim().min(1).max(4096),articleNo:z.string().trim().max(100).optional(),supplierName:z.string().trim().max(200).optional(),itemId:z.string().trim().min(1).max(100).optional()}).strict().parse(req.body);if(input.itemId&&!itemAccess(req,reply,input.itemId))return reply;const result=await hutuo.submitHutuoCrawler(hutuoConfigPath,input);if(input.itemId&&result.externalId)db.prepare('UPDATE selection_items SET hutuo_external_id=?,updated_at=? WHERE id=?').run(result.externalId,new Date().toISOString(),input.itemId);return reply.code(202).send(result);}catch(e){return err(reply,e);}});
- app.get('/api/hutuo/crawler/:externalId',async(req:any,reply)=>{try{const p=z.object({externalId:z.string().trim().min(1).max(200)}).parse(req.params);return await hutuo.getHutuoCrawlerDetail(hutuoConfigPath,p.externalId);}catch(e){return err(reply,e);}});
- app.post('/api/hutuo/drafts',async(req:any,reply)=>{try{
-   const input=z.object({itemId:z.string().trim().min(1).max(100).optional(),localCachedCoverFilename:z.string().trim().max(255).optional(),idempotencyKey:z.string().max(200).optional()}).passthrough().parse(req.body);
-   const {itemId,localCachedCoverFilename,idempotencyKey,...payload}=input;
-   const linkedItem=itemId?itemAccess(req,reply,itemId):null;
-   if(itemId&&!linkedItem)return reply;
-   if(localCachedCoverFilename&&linkedItem&&linkedItem.cachedImageFilename!==localCachedCoverFilename)throw Object.assign(new Error('本地封面不属于当前商品'),{statusCode:403});
-   if(localCachedCoverFilename){
-     const extension=path.extname(localCachedCoverFilename).toLowerCase(),mimeType=extension==='.jpg'||extension==='.jpeg'?'image/jpeg':extension==='.png'?'image/png':extension==='.webp'?'image/webp':null;
-     if(!mimeType)throw Object.assign(new Error('本地封面仅支持 JPEG、PNG 或 WebP'),{statusCode:400});
-     const bytes=await readFile(cachedImagePath(localCachedCoverFilename,imageDir));
-     const remoteUrl=await hutuo.uploadFileToHutuo(hutuoConfigPath,bytes,localCachedCoverFilename,mimeType);
-     payload.mainPic=remoteUrl;payload.suitPic=remoteUrl;
-     const suitRows=Array.isArray(payload.suitPicInfo)?payload.suitPicInfo:[];
-     const firstRow=suitRows[0];suitRows[0]=firstRow&&typeof firstRow==='object'?{...firstRow,mainPic:remoteUrl,suitPic:remoteUrl}:{mainPic:remoteUrl,suitPic:remoteUrl};payload.suitPicInfo=suitRows;
-   }
-   const result=await hutuo.createHutuoProductDraft(hutuoConfigPath,payload as Record<string,unknown>,idempotencyKey);
-   const pushedAt=new Date().toISOString();if(itemId)db.prepare('UPDATE selection_items SET hutuo_draft_id=?,hutuo_pushed_at=?,updated_at=? WHERE id=?').run(result.draftId,pushedAt,pushedAt,itemId);
-   return reply.code(201).send({...result,...(itemId?{itemId,hutuoPushedAt:pushedAt}:{})});
- }catch(e){return err(reply,e);}});
- app.post('/api/hutuo/pool-products/search',async(req:any,reply)=>{try{const input=z.object({productNo:z.string().max(100).optional(),productName:z.string().max(200).optional(),articleNo:z.string().max(100).optional(),categoryName:z.string().max(200).optional(),supplier:z.string().max(200).optional(),productState:z.enum(['all','normal','approve','history']).optional(),pageNo:z.number().int().min(1).optional(),pageSize:z.number().int().min(1).max(50).optional()}).strict().parse(req.body);return await hutuo.searchHutuoPoolProducts(hutuoConfigPath,input);}catch(e){return err(reply,e);}});
- app.get('/api/hutuo/pool-products/:id',async(req:any,reply)=>{try{const p=z.object({id:z.string().trim().min(1).max(200)}).parse(req.params);return await hutuo.getHutuoPoolProductDetail(hutuoConfigPath,p.id);}catch(e){return err(reply,e);}});
+ app.register(async hutuoApp => {
+   hutuoApp.setErrorHandler((error: { statusCode?: number }, _req, reply) => {
+     const status = error.statusCode ?? 500;
+     reply.code(status).send({ error: status >= 500 ? '互拓服务暂不可用，请稍后重试' : '互拓请求格式无效' });
+   });
+   const bindingInput = z.object({ username: z.string().trim().min(1).max(200), password: z.string().max(2000).optional(), testFirst: z.boolean().optional() }).strict();
+   hutuoApp.get('/api/hutuo/my-account', req => getUserHutuoBindingPublic(db, req.user!.id, hutuoConfigPath));
+   hutuoApp.put('/api/hutuo/my-account', async (req, reply) => {
+     const input = bindingInput.safeParse(req.body);
+     if (!input.success) return reply.code(400).send({ error: '请输入有效的互拓账号与密码' });
+     try { return await saveUserHutuoBinding(db, req.user!.id, hutuoConfigPath, input.data); }
+     catch (error) {
+       if (error instanceof HutuoBindingError) return err(reply, error);
+       throw error;
+     }
+   });
+   hutuoApp.delete('/api/hutuo/my-account', req => deleteUserHutuoBinding(db, req.user!.id, hutuoConfigPath));
+
+   hutuoApp.register(async businessApp => {
+     const businessError = (reply: FastifyReply, error: unknown) => {
+       if (error instanceof hutuo.HutuoApiError && error.statusCode === 401) {
+         return reply.code(400).send({ error: '互拓登录已失效，请检查当前互拓账号或重新绑定' });
+       }
+       return err(reply, error);
+     };
+     businessApp.decorateRequest('hutuoTarget', null);
+     businessApp.addHook('preHandler', async (req, reply) => {
+       try { req.hutuoTarget = await resolveEffectiveHutuoTarget(db, req.user!.id, hutuoConfigPath); }
+       catch (error) {
+         if (error instanceof HutuoBindingError) return businessError(reply, error);
+         throw error;
+       }
+     });
+     businessApp.addHook('preSerialization', async (req, _reply, payload) =>
+       req.hutuoTarget ? hutuo.redactHutuoResponse(payload, req.hutuoTarget.runtimeConfig) : payload);
+     businessApp.get('/api/hutuo/metadata',async(req,reply)=>{try{return await hutuo.getHutuoMetadata(req.hutuoTarget!);}catch(e){return businessError(reply, e);}});
+     businessApp.get('/api/hutuo/suppliers',async(req:any,reply)=>{try{const q=z.object({name:z.string().max(200).default('')}).parse(req.query);return await hutuo.searchHutuoSuppliers(req.hutuoTarget!,q.name);}catch(e){return businessError(reply, e);}});
+     businessApp.get('/api/hutuo/colors',async(req:any,reply)=>{try{const q=z.object({colorName:z.string().max(500).default('')}).parse(req.query);return await hutuo.queryHutuoColors(req.hutuoTarget!,q.colorName);}catch(e){return businessError(reply, e);}});
+     businessApp.get('/api/hutuo/category-controls',async(req:any,reply)=>{try{const q=z.object({categoryTypeName:z.string().trim().min(1).max(200)}).parse(req.query);return await hutuo.getHutuoCategoryControls(req.hutuoTarget!,q.categoryTypeName);}catch(e){return businessError(reply, e);}});
+     businessApp.post('/api/hutuo/crawler/submit',async(req:any,reply)=>{try{const input=z.object({url:z.string().trim().min(1).max(4096),articleNo:z.string().trim().max(100).optional(),supplierName:z.string().trim().max(200).optional(),itemId:z.string().trim().min(1).max(100).optional()}).strict().parse(req.body);if(input.itemId&&!itemAccess(req,reply,input.itemId))return reply;const result=await hutuo.submitHutuoCrawler(req.hutuoTarget!,input);if(input.itemId&&result.externalId)db.prepare('UPDATE selection_items SET hutuo_external_id=?,updated_at=? WHERE id=?').run(result.externalId,new Date().toISOString(),input.itemId);return reply.code(202).send(result);}catch(e){return businessError(reply, e);}});
+     businessApp.get('/api/hutuo/crawler/:externalId',async(req:any,reply)=>{try{const p=z.object({externalId:z.string().trim().min(1).max(200)}).parse(req.params);return await hutuo.getHutuoCrawlerDetail(req.hutuoTarget!,p.externalId);}catch(e){return businessError(reply, e);}});
+     businessApp.post('/api/hutuo/drafts', async (req, reply) => {
+       try {
+         const input = z.object({
+           itemId: z.string().trim().min(1).max(100).optional(),
+           localCachedCoverFilename: z.string().trim().max(255).optional(),
+           idempotencyKey: z.string().max(200).optional(),
+         }).passthrough().parse(req.body);
+         const { itemId, localCachedCoverFilename, idempotencyKey, ...payload } = input;
+         const linkedItem = itemId ? itemAccess(req, reply, itemId) : null;
+         if (itemId && !linkedItem) return reply;
+         const target = req.hutuoTarget!;
+         if (localCachedCoverFilename) {
+           if (linkedItem && linkedItem.cachedImageFilename !== localCachedCoverFilename) {
+             throw Object.assign(new Error('本地封面不属于当前商品'), { statusCode: 403 });
+           }
+           const extension = path.extname(localCachedCoverFilename).toLowerCase();
+           const mimeType = extension === '.jpg' || extension === '.jpeg' ? 'image/jpeg' : extension === '.png' ? 'image/png' : extension === '.webp' ? 'image/webp' : null;
+           if (!mimeType) throw Object.assign(new Error('本地封面仅支持 JPEG、PNG 或 WebP'), { statusCode: 400 });
+           const bytes = await readFile(cachedImagePath(localCachedCoverFilename, imageDir));
+           const remoteUrl = await hutuo.uploadFileToHutuo(target, bytes, localCachedCoverFilename, mimeType);
+           payload.mainPic = remoteUrl;
+           payload.suitPic = remoteUrl;
+           const suitRows = Array.isArray(payload.suitPicInfo) ? payload.suitPicInfo : [];
+           const firstRow = suitRows[0];
+           suitRows[0] = { ...(firstRow && typeof firstRow === 'object' ? firstRow : {}), mainPic: remoteUrl, suitPic: remoteUrl };
+           payload.suitPicInfo = suitRows;
+         }
+         const result = await hutuo.createHutuoProductDraft(target, payload, idempotencyKey);
+         const pushedAt = new Date().toISOString();
+         if (itemId) db.prepare('UPDATE selection_items SET hutuo_draft_id=?,hutuo_pushed_at=?,updated_at=? WHERE id=?').run(result.draftId, pushedAt, pushedAt, itemId);
+         return reply.code(201).send({ ...result, ...(itemId ? { itemId, hutuoPushedAt: pushedAt } : {}) });
+       } catch (error) { return businessError(reply, error); }
+     });
+     businessApp.post('/api/hutuo/pool-products/search',async(req:any,reply)=>{try{const input=z.object({productNo:z.string().max(100).optional(),productName:z.string().max(200).optional(),articleNo:z.string().max(100).optional(),categoryName:z.string().max(200).optional(),supplier:z.string().max(200).optional(),productState:z.enum(['all','normal','approve','history']).optional(),pageNo:z.number().int().min(1).optional(),pageSize:z.number().int().min(1).max(50).optional()}).strict().parse(req.body);return await hutuo.searchHutuoPoolProducts(req.hutuoTarget!,input);}catch(e){return businessError(reply, e);}});
+     businessApp.get('/api/hutuo/pool-products/:id',async(req:any,reply)=>{try{const p=z.object({id:z.string().trim().min(1).max(200)}).parse(req.params);return await hutuo.getHutuoPoolProductDetail(req.hutuoTarget!,p.id);}catch(e){return businessError(reply, e);}});
+   });
+ });
  app.post('/api/dify-config/sync-history',async()=>{
    const rows=db.prepare("SELECT * FROM (SELECT d.action,d.reason_tags_json,d.note,d.operator_name,d.created_at,i.title AS item_title,i.category,i.platform,i.product_url,i.source_price_yuan,i.supply_price_yuan FROM operator_decisions d JOIN selection_items i ON i.id=d.item_id WHERE d.action IN ('APPROVED','REJECTED') ORDER BY d.created_at DESC LIMIT 50) ORDER BY created_at ASC").all() as any[];
    const entries:DecisionSyncEntry[]=rows.map(row=>({action:row.action,itemTitle:row.item_title,category:row.category,platform:row.platform,productUrl:row.product_url,sourcePriceYuan:row.source_price_yuan,supplyPriceYuan:row.supply_price_yuan,reasonTags:JSON.parse(row.reason_tags_json||'[]'),note:row.note,operatorName:row.operator_name,createdAt:row.created_at}));

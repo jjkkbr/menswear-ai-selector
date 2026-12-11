@@ -8,3 +8,5 @@ data/
 .npm-cache/
 coverage/
 prompt.txt
+.hutuo-binding.key
+.hutuo-binding.key.*.tmp

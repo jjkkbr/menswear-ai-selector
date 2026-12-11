@@ -109,6 +109,17 @@
 .hutuo-draft-badge { display: inline-flex; align-items: center; max-width: 100%; padding: 4px 7px; border-radius: 5px; background: #e6f4f1; color: #14675f; font-size: 10px; font-weight: 700; overflow-wrap: anywhere; }
 .hutuo-draft-dialog { width: min(820px, calc(100% - 24px)); max-height: calc(100dvh - 28px); padding: 0; border: 1px solid #cbd5e1; border-radius: 8px; color: #0f172a; background: #fff; box-shadow: 0 16px 48px #0f172a2b; overflow: hidden; }
 .hutuo-draft-dialog::backdrop { background: #0f172a80; }
+.hutuo-account-dialog { width: min(460px, calc(100% - 24px)); overflow: auto; }
+.hutuo-account-dialog .hutuo-draft-header h2 { margin: 0; }
+.hutuo-account-form { display: grid; gap: 12px; padding: 16px; }
+.hutuo-account-form label { display: grid; gap: 6px; min-width: 0; font-size: 12px; font-weight: 600; }
+.hutuo-account-form .input { width: 100%; }
+.hutuo-account-form p { margin: 0; }
+.hutuo-account-form .inline-banner { margin: 0; overflow-wrap: anywhere; }
+.hutuo-account-actions, .hutuo-account-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hutuo-account-actions { justify-content: flex-end; }
+.hutuo-account-status { justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #e2e8f0; color: #475569; font-size: 12px; }
+.hutuo-account-status span { min-width: 0; overflow-wrap: anywhere; }
 .hutuo-draft-form { display: flex; flex-direction: column; max-height: calc(100dvh - 30px); }
 .hutuo-draft-header, .hutuo-draft-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 13px 17px; flex: none; }
 .hutuo-draft-header { border-bottom: 1px solid #e2e8f0; }

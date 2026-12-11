@@ -11,7 +11,7 @@ export interface StoredHutuoConfig {
   lastTestMessage?: string | null; updatedAt?: string;
 }
 export interface HutuoRuntimeConfig {
-  enabled: boolean; configured: boolean; source: 'saved' | 'env' | 'none'; apiBaseUrl: string; tenantId: string; clientId: string;
+  enabled: boolean; configured: boolean; gatewayConfigured: boolean; accountUserId?: string; sharedPasswordForRedaction?: string | null; source: 'saved' | 'env' | 'none'; apiBaseUrl: string; tenantId: string; clientId: string;
   clientSecret: string | null; username: string | null; password: string | null; defaultCompany: string;
   defaultStoreHouse: string; defaultPallet: string; defaultIndustry: string; lastTestAt: string | null;
   lastTestStatus: 'ok' | 'error' | null; lastTestMessage: string | null; updatedAt?: string;
@@ -27,6 +27,9 @@ export function validHutuoApiBase(value: string) {
     const url = new URL(value);
     return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash;
   } catch { return false; }
+}
+export function hasHutuoGateway(config: Pick<HutuoRuntimeConfig, 'apiBaseUrl' | 'tenantId' | 'clientId' | 'clientSecret'>) {
+  return Boolean(validHutuoApiBase(config.apiBaseUrl) && config.tenantId && config.clientId && config.clientSecret);
 }
 function clean(value: unknown) { return typeof value === 'string' && value.trim() ? value.trim() : null; }
 function envEnabled() { return ['true', '1'].includes(process.env.HUTUO_ENABLED?.trim().toLowerCase() ?? ''); }
@@ -51,9 +54,10 @@ function resolveStored(stored: StoredHutuoConfig): HutuoRuntimeConfig {
   const username = clean(stored.username) || (envMatches ? clean(process.env.HUTUO_USERNAME) : null);
   const tenantId = clean(stored.tenantId) || clean(process.env.HUTUO_TENANT_ID) || '1';
   const clientId = clean(stored.clientId) || clean(process.env.HUTUO_CLIENT_ID) || 'default';
+  const gatewayConfigured = hasHutuoGateway({ apiBaseUrl, tenantId, clientId, clientSecret });
   return {
     enabled: typeof stored.enabled === 'boolean' ? stored.enabled : envEnabled(),
-    configured: Boolean(validHutuoApiBase(apiBaseUrl) && tenantId && clientId && clientSecret && username && password),
+    configured: Boolean(gatewayConfigured && username && password), gatewayConfigured,
     source: savedSecret || savedPassword ? 'saved' : envSecret || envPassword ? 'env' : 'none',
     apiBaseUrl, tenantId, clientId, clientSecret, username, password,
     defaultCompany: clean(stored.defaultCompany) || '厦门', defaultStoreHouse: clean(stored.defaultStoreHouse) || '',
@@ -66,7 +70,7 @@ function resolveStored(stored: StoredHutuoConfig): HutuoRuntimeConfig {
 export async function resolveHutuoRuntimeConfig(file = defaultHutuoConfigPath()) { return resolveStored(await readStored(file)); }
 
 function publicConfig(runtime: HutuoRuntimeConfig) {
-  const { clientSecret, password, ...rest } = runtime;
+  const { clientSecret, password, accountUserId, sharedPasswordForRedaction, ...rest } = runtime;
   const apiBaseUrl = validHutuoApiBase(rest.apiBaseUrl) ? rest.apiBaseUrl : '';
   return {
     ...rest, apiBaseUrl,
@@ -87,11 +91,11 @@ export async function saveHutuoConfig(file: string, patch: HutuoConfigPatch) {
     const current = await readStored(file), previous = resolveStored(current);
     const nextBase = patch.apiBaseUrl === undefined ? previous.apiBaseUrl : normalizeHutuoApiBase(patch.apiBaseUrl);
     if (!validHutuoApiBase(nextBase)) throw Object.assign(new Error('互拓 API 地址仅支持不含凭据、查询参数或片段的 HTTP(S) URL'), { statusCode: 400 });
-    const savedCredentials = Boolean(clean(current.clientSecret) || clean(current.password));
+    const clearingAccount = patch.username !== undefined && !clean(patch.username);
     const sameOrigin = (() => { try { return new URL(nextBase).origin === new URL(previous.apiBaseUrl).origin; } catch { return false; } })();
-    if (patch.apiBaseUrl !== undefined && !sameOrigin && savedCredentials && !patch.clearSavedCredentials &&
-        !(clean(patch.clientSecret) && clean(patch.password))) {
-      throw Object.assign(new Error('更换互拓服务来源时，请重新填写 Client Secret 和密码'), { statusCode: 400 });
+    if (!sameOrigin && !patch.clearSavedCredentials &&
+        ((clean(current.clientSecret) && !clean(patch.clientSecret)) || (clean(current.password) && !clearingAccount && !clean(patch.password)))) {
+      throw Object.assign(new Error('更换互拓服务来源时，请重新填写已保存的凭据，或留空公共账号以取消兜底'), { statusCode: 400 });
     }
     if (patch.enabled !== undefined) current.enabled = patch.enabled;
     if (patch.apiBaseUrl !== undefined) current.apiBaseUrl = nextBase;
@@ -101,11 +105,22 @@ export async function saveHutuoConfig(file: string, patch: HutuoConfigPatch) {
     if (patch.defaultStoreHouse !== undefined) current.defaultStoreHouse = clean(patch.defaultStoreHouse) || '';
     if (patch.defaultPallet !== undefined) current.defaultPallet = clean(patch.defaultPallet) || '';
     if (patch.defaultIndustry !== undefined) current.defaultIndustry = clean(patch.defaultIndustry) || '';
-    if (patch.clearSavedCredentials) { delete current.clientSecret; delete current.password; }
-    else {
-      if (clean(patch.clientSecret)) current.clientSecret = clean(patch.clientSecret)!;
-      if (clean(patch.username)) current.username = clean(patch.username)!;
-      if (clean(patch.password)) current.password = clean(patch.password)!;
+    if (patch.clearSavedCredentials) {
+      delete current.clientSecret;
+      delete current.password;
+    } else {
+      const clientSecret = clean(patch.clientSecret), username = clean(patch.username), password = clean(patch.password);
+      if (clientSecret) current.clientSecret = clientSecret;
+      if (clearingAccount) {
+        delete current.username;
+        delete current.password;
+      } else {
+        if (username) {
+          if (username !== previous.username) delete current.password;
+          current.username = username;
+        }
+        if (password) current.password = password;
+      }
     }
     if (patch.lastTestAt !== undefined) current.lastTestAt = patch.lastTestAt;
     if (patch.lastTestStatus !== undefined) current.lastTestStatus = patch.lastTestStatus;
@@ -124,6 +139,6 @@ export async function saveHutuoConfig(file: string, patch: HutuoConfigPatch) {
 }
 
 export function hutuoCredentialCacheKey(config: HutuoRuntimeConfig, configFile: string) {
-  const identity = [path.resolve(configFile), config.apiBaseUrl, config.tenantId, config.clientId, config.username, config.clientSecret, config.password].join('\0');
+  const identity = JSON.stringify([path.resolve(configFile), config.accountUserId, config.apiBaseUrl, config.tenantId, config.clientId, config.username, config.clientSecret, config.password]);
   return createHash('sha256').update(identity).digest('hex');
 }

@@ -15,10 +15,23 @@ export interface SelectionItem extends Omit<ItemInput,'autoEvaluate'> {id:string
 
 export type HutuoConfigSource = 'saved' | 'env' | 'none';
 export interface HutuoConfigPublic {
-  enabled: boolean; configured: boolean; source: HutuoConfigSource; apiBaseUrl: string; tenantId: string; clientId: string;
+  enabled: boolean; configured: boolean; gatewayConfigured: boolean; source: HutuoConfigSource; apiBaseUrl: string; tenantId: string; clientId: string;
   clientSecretHint: string | null; username: string | null; passwordSet: boolean; defaultCompany: string; defaultStoreHouse: string;
   defaultPallet: string; defaultIndustry: string; lastTestAt: string | null; lastTestStatus: 'ok' | 'error' | null;
   lastTestMessage: string | null; updatedAt?: string;
+}
+export interface HutuoUserBindingPublic {
+  gatewayConfigured: boolean;
+  enabled: boolean;
+  bound: boolean;
+  usingSharedFallback: boolean;
+  username: string | null;
+  passwordSet: boolean;
+  nickname: string | null;
+  lastTestAt: string | null;
+  lastTestStatus: 'ok' | 'error' | null;
+  lastTestMessage: string | null;
+  updatedAt: string | null;
 }
 export interface HutuoTestResult {
   ok: boolean; status: number | null; message: string; nickname?: string | null; poolTotal?: number | null; draftTotal?: number | null;

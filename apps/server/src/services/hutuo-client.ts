@@ -1,9 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { HutuoPoolImageSet, HutuoPoolProductDetail, HutuoPoolProductSummary, HutuoTestResult } from '@menswear/shared';
 import {
-  defaultHutuoConfigPath, hutuoCredentialCacheKey, resolveHutuoRuntimeConfig, saveHutuoConfig,
+  defaultHutuoConfigPath, hasHutuoGateway, hutuoCredentialCacheKey, resolveHutuoRuntimeConfig, saveHutuoConfig,
   validHutuoApiBase, type HutuoRuntimeConfig,
 } from './hutuo-config.js';
+
+export type HutuoTarget = string | { configPath: string; runtimeConfig: HutuoRuntimeConfig };
+
+async function resolveTarget(target: HutuoTarget) {
+  return typeof target === 'string'
+    ? { configPath: target, config: await resolveHutuoRuntimeConfig(target) }
+    : { configPath: target.configPath, config: target.runtimeConfig };
+}
 
 interface TokenState { accessToken: string; refreshToken: string | null; expiresAtMs: number; }
 interface HutuoEnvelope { code?: number; msg?: string; message?: string; data?: any; [key: string]: any; }
@@ -20,14 +28,49 @@ const renewals = new Map<string, Promise<TokenState>>();
 const TIMEOUT_MS = 15000;
 const text = (value: unknown, fallback = '') => value == null ? fallback : String(value).trim();
 const first = (...values: unknown[]) => values.find(value => value !== undefined && value !== null);
-function safeMessage(value: unknown, config: HutuoRuntimeConfig) {
-  let message = typeof value === 'string' ? value : '';
-  for (const secret of [config.clientSecret, config.password, ...[...tokens.values()].flatMap(token => [token.accessToken, token.refreshToken])]) {
-    if (secret) message = message.replaceAll(secret, '[已脱敏]');
+const privateField = /^(?:api[_-]?base(?:[_-]?url)?|tenant[_-]?id|client[_-]?(?:id|secret)|password(?:[_-]?enc)?|passwd|(?:access|refresh)[_-]?token|authorization)$/i;
+const privateLabel = /\b(?:api[_-]?base(?:[_-]?url)?|tenant[_-]?id|client[_-]?(?:id|secret)|password(?:[_-]?enc)?|passwd|(?:(?:access|refresh)[_-]?)?token|authorization)\b/gi;
+const redacted = '[已脱敏]';
+
+function redactor(config: HutuoRuntimeConfig, additionalSecrets: Array<string | null> = [], redactShortIds = false) {
+  const { apiBaseUrl, tenantId, clientId, clientSecret, password } = config;
+  const basic = clientSecret ? Buffer.from(clientId + ':' + clientSecret).toString('base64') : null;
+  const secrets = [...new Set([apiBaseUrl, clientSecret, password, config.sharedPasswordForRedaction, basic, ...additionalSecrets].flatMap(secret => {
+    if (!secret) return [];
+    return [secret, new URLSearchParams({ value: secret }).toString().slice('value='.length), JSON.stringify(secret).slice(1, -1)];
+  }))].sort((a, b) => b.length - a.length);
+  const idPatterns = [tenantId, clientId].filter(id => id && (redactShortIds || id.length >= 4)).map(id => {
+    const escaped = id.replace(/[.*+?^${}|()[\]\\]/g, '\\$&');
+    return new RegExp('(^|[^a-zA-Z0-9])' + escaped + '(?=$|[^a-zA-Z0-9])', 'g');
+  });
+  return (value: string) => {
+    for (const secret of secrets) value = value.replaceAll(secret, redacted);
+    for (const pattern of idPatterns) value = value.replace(pattern, '$1' + redacted);
+    return value;
+  };
+}
+
+export function redactHutuoResponse(value: unknown, config: HutuoRuntimeConfig) {
+  const redact = redactor(config);
+  function scrub(entry: unknown): unknown {
+    if (typeof entry === 'string') return redact(entry).replace(privateLabel, redacted);
+    if (Array.isArray(entry)) return entry.map(scrub);
+    if (entry && typeof entry === 'object') {
+      return Object.fromEntries(Object.entries(entry)
+        .filter(([key]) => !privateField.test(key))
+        .map(([key, item]) => [redact(key), scrub(item)]));
+    }
+    return entry;
   }
-  message = message.replace(/\b(access_token|refresh_token|token|authorization|client_secret|password)\s*[:=]\s*[^\s,;]+/gi, (match, key) => key + '=[已脱敏]');
-  message = message.replace(/\b(?:Bearer\s+)?[A-Za-z0-9._~-]{20,}\b/gi, '[已脱敏]');
-  return message.slice(0, 500);
+  return scrub(value);
+}
+
+function safeMessage(value: unknown, config: HutuoRuntimeConfig) {
+  const tokenValues = [...tokens.values()].flatMap(token => [token.accessToken, token.refreshToken]);
+  return redactor(config, tokenValues, true)(typeof value === 'string' ? value : '')
+    .replace(privateLabel, redacted)
+    .replace(/\b(?:Bearer\s+)?[A-Za-z0-9._~-]{20,}\b/gi, redacted)
+    .slice(0, 500);
 }
 function apiError(config: HutuoRuntimeConfig, status: number | null, code: number | null, detail?: unknown) {
   const message = safeMessage(detail, config);
@@ -104,8 +147,8 @@ async function activeToken(config: HutuoRuntimeConfig, file: string) {
   return current && current.expiresAtMs - Date.now() >= 60000 ? current : renewToken(config, file, current);
 }
 async function requestWithConfig(config: HutuoRuntimeConfig, file: string, method: 'GET' | 'POST', endpoint: string,
-  options: { query?: Record<string, unknown>; body?: unknown; idempotencyKey?: string } = {}, retry = true): Promise<HttpResult> {
-  const token = await activeToken(config, file), url = requestUrl(config, endpoint, options.query);
+  options: { query?: Record<string, unknown>; body?: unknown; idempotencyKey?: string } = {}, retry = true, testToken?: TokenState): Promise<HttpResult> {
+  const token = testToken ?? await activeToken(config, file), url = requestUrl(config, endpoint, options.query);
   const headers: Record<string, string> = { Authorization: 'Bearer ' + token.accessToken, 'tenant-id': config.tenantId, Accept: 'application/json' };
   if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
   if (method === 'POST') headers['Content-Type'] = 'application/json';
@@ -128,13 +171,13 @@ async function requestWithConfig(config: HutuoRuntimeConfig, file: string, metho
     if (renewed.accessToken !== token.accessToken) return requestWithConfig(config, file, method, endpoint, options, false);
   }
   if (!response.ok || parsed.code !== 0) {
-    throw apiError(config, response.status, typeof parsed.code === 'number' ? parsed.code : null, parsed.msg ?? parsed.message);
+    throw apiError(config, response.status, typeof parsed.code === 'number' ? parsed.code : null, testToken ? redactor(config, [testToken.accessToken, testToken.refreshToken])(text(parsed.msg ?? parsed.message)) : parsed.msg ?? parsed.message);
   }
   return { status: response.status, body: parsed };
 }
-async function request(file: string, method: 'GET' | 'POST', endpoint: string, options: { query?: Record<string, unknown>; body?: unknown; idempotencyKey?: string } = {}) {
-  const config = await resolveHutuoRuntimeConfig(file);
-  return requestWithConfig(config, file, method, endpoint, options);
+async function request(target: HutuoTarget, method: 'GET' | 'POST', endpoint: string, options: { query?: Record<string, unknown>; body?: unknown; idempotencyKey?: string } = {}) {
+  const { config, configPath } = await resolveTarget(target);
+  return requestWithConfig(config, configPath, method, endpoint, options);
 }
 function dataOf(result: HttpResult) { return Object.hasOwn(result.body, 'data') ? result.body.data : result.body; }
 function listOf(value: any): any[] {
@@ -261,20 +304,31 @@ export async function testHutuoConnection(configPath = defaultHutuoConfigPath(),
     clientSecret: override?.clientSecret?.trim() || (sameOrigin ? stored.clientSecret : envMatches ? process.env.HUTUO_CLIENT_SECRET?.trim() || null : null),
     username: override?.username?.trim() || (sameOrigin ? stored.username : envMatches ? process.env.HUTUO_USERNAME?.trim() || null : null),
     password: override?.password?.trim() || (sameOrigin ? stored.password : envMatches ? process.env.HUTUO_PASSWORD?.trim() || null : null),
-    configured: Boolean(validHutuoApiBase(apiBaseUrl) && (override?.clientSecret || (sameOrigin ? stored.clientSecret : envMatches && process.env.HUTUO_CLIENT_SECRET)) &&
-      (override?.username || (sameOrigin ? stored.username : envMatches && process.env.HUTUO_USERNAME)) &&
-      (override?.password || (sameOrigin ? stored.password : envMatches && process.env.HUTUO_PASSWORD))),
   };
+  chosen.gatewayConfigured = hasHutuoGateway(chosen);
+  chosen.configured = Boolean(chosen.gatewayConfigured && chosen.username && chosen.password);
+  const result = await testHutuoConnectionWithConfig(chosen, configPath);
+  await saveHutuoConfig(configPath, {
+    lastTestAt: new Date().toISOString(), lastTestStatus: result.ok ? 'ok' : 'error', lastTestMessage: result.message,
+  });
+  return result;
+}
+
+export async function testHutuoConnectionWithConfig(chosen: HutuoRuntimeConfig, configPath = defaultHutuoConfigPath()): Promise<HutuoTestResult> {
   let result: HutuoTestResult;
   try {
-    if (!chosen.configured) throw apiError(chosen, null, null, '互拓配置不完整或 API 地址无效');
+    if (!chosen.configured || !hasHutuoGateway(chosen) || !chosen.username || !chosen.password) {
+      return { ok: false, status: 400, message: '互拓配置不完整，请检查网关和账号' };
+    }
+    // A test always verifies the supplied password, even when a cached token is still valid.
+    const token = await tokenRequest(chosen, 'password');
     const [permission, drafts, pool] = await Promise.all([
-      requestWithConfig(chosen, configPath, 'GET', '/system/auth/get-permission-info'),
-      requestWithConfig(chosen, configPath, 'POST', '/erp/product-draft/page', { body: { pageNo: 1, pageSize: 1 } }),
-      requestWithConfig(chosen, configPath, 'POST', '/erp/pool-product/page', { body: { pageNo: 1, pageSize: 1, productState: 'all' } }),
+      requestWithConfig(chosen, configPath, 'GET', '/system/auth/get-permission-info', {}, false, token),
+      requestWithConfig(chosen, configPath, 'POST', '/erp/product-draft/page', { body: { pageNo: 1, pageSize: 1 } }, false, token),
+      requestWithConfig(chosen, configPath, 'POST', '/erp/pool-product/page', { body: { pageNo: 1, pageSize: 1, productState: 'all' } }, false, token),
     ]);
     let crawlerQuery = true, crawlerMessage = '';
-    try { await requestWithConfig(chosen, configPath, 'POST', '/taobao/product-crawler/page', { body: { pageNo: 1, pageSize: 1 } }); }
+    try { await requestWithConfig(chosen, configPath, 'POST', '/taobao/product-crawler/page', { body: { pageNo: 1, pageSize: 1 } }, false, token); }
     catch (error) {
       if (!(error instanceof HutuoApiError) || (error.statusCode !== 403 && error.hutuoCode !== 403)) throw error;
       crawlerQuery = false; crawlerMessage = '；当前账号未开通商品爬虫查询权限';
@@ -288,24 +342,21 @@ export async function testHutuoConnection(configPath = defaultHutuoConfigPath(),
     };
     result = {
       ok: true, status: pool.status, message: '互拓连接成功' + crawlerMessage,
-      nickname: text(first(permissionData?.nickname, permission.body.nickname)) || null,
+      nickname: redactor(chosen, [token.accessToken, token.refreshToken])(text(first(permissionData?.nickname, permission.body.nickname))) || null,
       poolTotal, draftTotal, permissions,
     };
   } catch (error) {
-    const e = error as HutuoApiError;
-    result = { ok: false, status: typeof e.statusCode === 'number' ? e.statusCode : null, message: safeMessage(e.message || '互拓连接失败', chosen) };
+    const status = error instanceof HutuoApiError ? error.statusCode : null;
+    result = { ok: false, status, message: error instanceof HutuoApiError ? error.message : '互拓连接失败' };
   }
-  await saveHutuoConfig(configPath, {
-    lastTestAt: new Date().toISOString(), lastTestStatus: result.ok ? 'ok' : 'error', lastTestMessage: result.message,
-  });
   return result;
 }
 
-export async function getHutuoMetadata(configPath = defaultHutuoConfigPath()) {
+export async function getHutuoMetadata(target: HutuoTarget = defaultHutuoConfigPath()) {
   const [dictResponse, categoryResponse, config] = await Promise.all([
-    request(configPath, 'GET', '/system/dict-data/list-all-simple'),
-    request(configPath, 'GET', '/erp/category/list'),
-    resolveHutuoRuntimeConfig(configPath),
+    request(target, 'GET', '/system/dict-data/list-all-simple'),
+    request(target, 'GET', '/erp/category/list'),
+    resolveTarget(target).then(resolved => resolved.config),
   ]);
   const dictRows = Array.isArray(dataOf(dictResponse)) ? dataOf(dictResponse) : listOf(dictResponse.body);
   const dictionaries: Record<string, any[]> = {};
@@ -316,21 +367,21 @@ export async function getHutuoMetadata(configPath = defaultHutuoConfigPath()) {
   const categoriesRaw = dataOf(categoryResponse), categories = (Array.isArray(categoriesRaw) ? categoriesRaw : listOf(categoryResponse.body)).filter(row => Number(row.status) === 1);
   return { dictionaries, categories, defaults: { company: config.defaultCompany, storeHouse: config.defaultStoreHouse, pallet: config.defaultPallet, industry: config.defaultIndustry } };
 }
-export async function searchHutuoSuppliers(configPath: string, name: string) {
+export async function searchHutuoSuppliers(target: HutuoTarget, name: string) {
   if (!name.trim()) return [];
-  const response = await request(configPath, 'GET', '/erp/supplier-infos/sample-list', { query: { name: name.trim() } });
+  const response = await request(target, 'GET', '/erp/supplier-infos/sample-list', { query: { name: name.trim() } });
   return listOf(response.body);
 }
-export async function queryHutuoColors(configPath: string, colorName: string) {
+export async function queryHutuoColors(target: HutuoTarget, colorName: string) {
   const names = colorName.split(/[,，]/).map(name => name.trim()).filter(Boolean);
   if (!names.length) return [];
-  const response = await request(configPath, 'GET', '/erp/colors/query', { query: { colorName: names.join(',') } });
+  const response = await request(target, 'GET', '/erp/colors/query', { query: { colorName: names.join(',') } });
   return listOf(response.body);
 }
-export async function getHutuoCategoryControls(configPath: string, categoryTypeName: string) {
+export async function getHutuoCategoryControls(target: HutuoTarget, categoryTypeName: string) {
   const [category, controls] = await Promise.all([
-    request(configPath, 'GET', '/erp/category/info', { query: { categoryTypeName } }),
-    request(configPath, 'GET', '/erp/attributes-extend/extend-category', { query: { categoryTypeName, productNo: '' } }),
+    request(target, 'GET', '/erp/category/info', { query: { categoryTypeName } }),
+    request(target, 'GET', '/erp/attributes-extend/extend-category', { query: { categoryTypeName, productNo: '' } }),
   ]);
   const categoryData = dataOf(category), controlData = dataOf(controls);
   const rows = Array.isArray(controlData) ? controlData : listOf(controls.body);
@@ -341,21 +392,21 @@ export async function getHutuoCategoryControls(configPath: string, categoryTypeN
   const categoryGroups = Array.isArray(categoryData) ? categoryData : categoryData?.children ?? categoryData?.groups ?? [];
   return { category: categoryData, categoryGroups, dynamicControls };
 }
-export async function submitHutuoCrawler(configPath: string, input: { url: string; articleNo?: string; supplierName?: string }) {
+export async function submitHutuoCrawler(target: HutuoTarget, input: { url: string; articleNo?: string; supplierName?: string }) {
   if (/[\r\n]/.test(input.url)) throw Object.assign(new Error('商品链接不能包含换行符'), { statusCode: 400 });
   let url: URL;
   try { url = new URL(input.url); } catch { throw Object.assign(new Error('商品链接格式无效'), { statusCode: 400 }); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Object.assign(new Error('仅支持有效的 HTTP(S) 商品链接'), { statusCode: 400 });
-  const response = await request(configPath, 'POST', '/taobao/product-crawler/taobao_product_crawler_add', {
+  const response = await request(target, 'POST', '/taobao/product-crawler/taobao_product_crawler_add', {
     body: { url: input.url, article_no: input.articleNo ?? "", supplier_name: input.supplierName ?? "" },
   });
   const data = dataOf(response), externalId = url.searchParams.get('id') || text(first(data?.externalId, data?.id, response.body.externalId));
   return { ...data, externalId };
 }
-export async function getHutuoCrawlerDetail(configPath: string, externalId: string) {
+export async function getHutuoCrawlerDetail(target: HutuoTarget, externalId: string) {
   const [detail, images] = await Promise.all([
-    request(configPath, 'GET', '/taobao/product-crawler/get', { query: { id: externalId } }),
-    request(configPath, 'GET', '/taobao/product-crawler/get-original-images', { query: { externalId } }),
+    request(target, 'GET', '/taobao/product-crawler/get', { query: { id: externalId } }),
+    request(target, 'GET', '/taobao/product-crawler/get-original-images', { query: { externalId } }),
   ]);
   const crawler = dataOf(detail), title = text(crawler?.title);
   const parsedProductData = parseObject(crawler?.productData);
@@ -364,13 +415,13 @@ export async function getHutuoCrawlerDetail(configPath: string, externalId: stri
   const imageData = dataOf(images);
   return { ...crawler, externalId, status, parsedProductData: hasProductData ? parsedProductData : null, originalImages: urls(first(imageData, crawler?.originalImages)) };
 }
-export async function uploadFileToHutuo(configPath: string, bytes: Uint8Array, filename: string, mimeType: string, directory = 'pool', retry = true) {
+export async function uploadFileToHutuo(target: HutuoTarget, bytes: Uint8Array, filename: string, mimeType: string, directory = 'pool', retry = true) {
   if (directory.includes('..') || directory.startsWith('/') || directory.startsWith('\\') || directory.includes('\0')) {
     throw Object.assign(new Error('上传目录无效'), { statusCode: 400 });
   }
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) throw Object.assign(new Error('仅支持 JPEG、PNG 或 WebP 图片'), { statusCode: 400 });
-  const config = await resolveHutuoRuntimeConfig(configPath), token = await activeToken(config, configPath);
-  const key = hutuoCredentialCacheKey(config, configPath), body = new FormData();
+  const { config, configPath } = await resolveTarget(target);
+  const token = await activeToken(config, configPath), body = new FormData();
   const binary = Uint8Array.from(bytes);
   body.append('file', new Blob([binary.buffer], { type: mimeType }), pathSafeFilename(filename));
   body.append('directory', directory);
@@ -385,7 +436,7 @@ export async function uploadFileToHutuo(configPath: string, bytes: Uint8Array, f
   }
   if ((response.status === 401 || parsed.code === 401) && retry) {
     await renewToken(config, configPath, token);
-    return uploadFileToHutuo(configPath, bytes, filename, mimeType, directory, false);
+    return uploadFileToHutuo({ configPath, runtimeConfig: config }, bytes, filename, mimeType, directory, false);
   }
   if (!response.ok || parsed.code !== 0) throw apiError(config, response.status, typeof parsed.code === 'number' ? parsed.code : null, parsed.msg ?? parsed.message);
   const data = dataOf({ status: response.status, body: parsed }), remoteUrl = typeof data === 'string' ? data : text(first(data?.url, data?.fileUrl, data?.path, data?.data));
@@ -396,7 +447,7 @@ function pathSafeFilename(value: string) {
   const filename = value.replace(/[\\/\x00-\x1f\x7f]/g, '_').slice(0, 200);
   return filename && filename !== '.' && filename !== '..' ? filename : randomUUID() + '.bin';
 }
-export async function createHutuoProductDraft(configPath: string, payload: Record<string, unknown>, idempotencyKey?: string) {
+export async function createHutuoProductDraft(target: HutuoTarget, payload: Record<string, unknown>, idempotencyKey?: string) {
   const required = ['articleNo', 'productType', 'productTypeName', 'storeHouse', 'supplierName', 'supplierAb', 'pallet', 'company', 'sizeType', 'sizeCategory'];
   const missing = required.filter(key => payload[key] === undefined || payload[key] === null || payload[key] === '');
   if (!Array.isArray(payload.suitPicInfo) || payload.suitPicInfo.length === 0) missing.push('suitPicInfo');
@@ -408,12 +459,12 @@ export async function createHutuoProductDraft(configPath: string, payload: Recor
   }
   if (missing.length) throw Object.assign(new Error('互拓草稿缺少必填字段或颜色数组不匹配：' + [...new Set(missing)].join(', ')), { statusCode: 400 });
   if (idempotencyKey && (idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey))) throw Object.assign(new Error('Idempotency-Key 无效'), { statusCode: 400 });
-  const response = await request(configPath, 'POST', '/erp/product-draft/add', { body: payload, idempotencyKey });
+  const response = await request(target, 'POST', '/erp/product-draft/add', { body: payload, idempotencyKey });
   const id = first(dataOf(response), (dataOf(response) as any)?.id, (dataOf(response) as any)?.draftId);
-  if (id === undefined || id === null || id === '') throw apiError(await resolveHutuoRuntimeConfig(configPath), response.status, null, '互拓未返回草稿编号');
+  if (id === undefined || id === null || id === '') throw apiError(await resolveTarget(target).then(resolved => resolved.config), response.status, null, '互拓未返回草稿编号');
   return { draftId: String(id) };
 }
-export async function searchHutuoPoolProducts(configPath: string, query: {
+export async function searchHutuoPoolProducts(target: HutuoTarget, query: {
   productNo?: string; productName?: string; articleNo?: string; categoryName?: string; supplier?: string;
   productState?: 'all' | 'normal' | 'approve' | 'history'; pageNo?: number; pageSize?: number;
 }) {
@@ -422,18 +473,18 @@ export async function searchHutuoPoolProducts(configPath: string, query: {
     throw Object.assign(new Error('页码必须大于等于 1，pageSize 必须在 1 到 50 之间'), { statusCode: 400 });
   }
   const body = Object.fromEntries(Object.entries({ ...query, pageNo, pageSize, productState: query.productState ?? 'normal' }).filter(([, value]) => value !== undefined));
-  const response = await request(configPath, 'POST', '/erp/pool-product/page', { body });
+  const response = await request(target, 'POST', '/erp/pool-product/page', { body });
   const rows = listOf(response.body), list = rows.map(normalizeSummary);
   return { list, total: totalOf(response.body, rows) };
 }
-export async function getHutuoPoolProductDetail(configPath: string, id: string): Promise<HutuoPoolProductDetail> {
-  const baseResponse = await request(configPath, 'GET', '/erp/pool-product/getProductInfosDetailById', { query: { id } });
+export async function getHutuoPoolProductDetail(target: HutuoTarget, id: string): Promise<HutuoPoolProductDetail> {
+  const baseResponse = await request(target, 'GET', '/erp/pool-product/getProductInfosDetailById', { query: { id } });
   const raw = dataOf(baseResponse);
   if (!raw || typeof raw !== 'object' || (!raw.id && !raw.productNo)) throw Object.assign(new Error('互拓产品不存在'), { statusCode: 404 });
-  const company = companyName(raw.company, (await resolveHutuoRuntimeConfig(configPath)).defaultCompany);
+  const company = companyName(raw.company, (await resolveTarget(target).then(resolved => resolved.config)).defaultCompany);
   const [extendedResponse, publicResponse] = await Promise.all([
-    request(configPath, 'GET', '/erp/attributes-extend/extend-attributes', { query: { productNo: text(raw.productNo), company, categoryTypeName: text(first(raw.productTypeName, raw.categoryTypeName)) } }),
-    request(configPath, 'GET', '/pool/public-pic/public-pic', { query: { productName: text(raw.productName) } }),
+    request(target, 'GET', '/erp/attributes-extend/extend-attributes', { query: { productNo: text(raw.productNo), company, categoryTypeName: text(first(raw.productTypeName, raw.categoryTypeName)) } }),
+    request(target, 'GET', '/pool/public-pic/public-pic', { query: { productName: text(raw.productName) } }),
   ]);
   const extended = parseObject(dataOf(extendedResponse));
   const publicValue = dataOf(publicResponse);

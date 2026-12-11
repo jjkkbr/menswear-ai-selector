@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -60,7 +60,7 @@ function installHutuoMock(handler: (url: URL, init: RequestInit) => Response | P
 beforeEach(async () => {
   vi.stubEnv('ADMIN_USERNAME', '');
   vi.stubEnv('ADMIN_PASSWORD', '');
-  for (const name of ['HUTUO_ENABLED', 'HUTUO_API_BASE', 'HUTUO_TENANT_ID', 'HUTUO_CLIENT_ID', 'HUTUO_CLIENT_SECRET', 'HUTUO_USERNAME', 'HUTUO_PASSWORD']) vi.stubEnv(name, '');
+  for (const name of ['HUTUO_ENABLED', 'HUTUO_API_BASE', 'HUTUO_TENANT_ID', 'HUTUO_CLIENT_ID', 'HUTUO_CLIENT_SECRET', 'HUTUO_USERNAME', 'HUTUO_PASSWORD', 'HUTUO_BINDING_SECRET']) vi.stubEnv(name, '');
   root = mkdtempSync(path.join(tmpdir(), 'menswear-hutuo-'));
   imageDir = path.join(root, 'images'); assetDir = path.join(root, 'draft-assets'); configPath = path.join(root, 'hutuo-config.json');
   mkdirSync(imageDir, { recursive: true });
@@ -365,4 +365,174 @@ test('migrates the Hutuo linkage columns on an older selection_items table', () 
         .toEqual({ hutuo_draft_id: null, hutuo_external_id: null, hutuo_product_id: null, hutuo_product_no: null, hutuo_pushed_at: null });
     } finally { migrated.close(); }
   }
+});
+
+const accountUrl = '/api/hutuo/my-account';
+const poolUrl = '/api/hutuo/pool-products/search';
+const gateway = { apiBaseUrl: apiBase, tenantId: 'fixture-tenant', clientId: 'test-client', clientSecret: testClientSecret };
+const personalPassword = 'fixture-person-password';
+const secondPassword = 'fixture-second-password';
+
+function expectPrivateResponse(body: string, ...extra: string[]) {
+  for (const value of [...Object.keys(gateway), ...Object.values(gateway), testPassword, personalPassword, secondPassword, ...extra]) {
+    expect(body).not.toContain(value);
+  }
+  expect(body).not.toMatch(/"(?:password|password_enc)"\s*:/i);
+}
+
+function mockAccounts(accounts: Record<string, string>) {
+  const tokens = new Map<string, string>();
+  const poolTokens: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: URL, init: RequestInit) => {
+    const url = new URL(input), requestHeaders = new Headers(init.headers);
+    const authorization = requestHeaders.get('authorization') ?? '';
+    expect(requestHeaders.get('tenant-id')).toBe(gateway.tenantId);
+    if (url.pathname.endsWith('/system/oauth2/token')) {
+      expect(authorization).toBe('Basic ' + Buffer.from(gateway.clientId + ':' + gateway.clientSecret).toString('base64'));
+      const form = new URLSearchParams(String(init.body));
+      const username = form.get('username') ?? '';
+      const password = form.get('password');
+      if (accounts[username] !== password) return json({ code: 400, msg: JSON.stringify({ ...gateway, password }) });
+      const token = 'fixture-token-' + (tokens.size + 1);
+      tokens.set('Bearer ' + token, username);
+      return json({ code: 0, data: { access_token: token, expires_in: 3600 } });
+    }
+    const username = tokens.get(authorization);
+    expect(username).toBeDefined();
+    if (url.pathname.endsWith('/system/auth/get-permission-info')) return json({ code: 0, data: { nickname: username + '-nickname', permissions: { draftCreate: true, poolQuery: true, crawlerQuery: true } } });
+    if (url.pathname.endsWith('/erp/pool-product/page')) {
+      poolTokens.push(authorization);
+      return json({ code: 0, data: { list: [{ id: 'fixture-product', productName: username }], total: 1 } });
+    }
+    if (url.pathname.endsWith('/erp/supplier-infos/sample-list')) return json({ code: 0, data: [{ name: 'fixture supplier', credentials: { ...gateway, PASSWORD: testPassword, note: apiBase } }] });
+    return json({ code: 0, data: { list: [], total: 0 } });
+  }));
+  return poolTokens;
+}
+
+const getBinding = (requestHeaders = ownerHeaders) => app.inject({ url: accountUrl, headers: requestHeaders });
+const putBinding = (payload: Record<string, unknown>, requestHeaders = ownerHeaders) => app.inject({ method: 'PUT', url: accountUrl, headers: requestHeaders, payload });
+const searchPool = (requestHeaders = ownerHeaders) => app.inject({ method: 'POST', url: poolUrl, headers: requestHeaders, payload: {} });
+
+test('allows a gateway with no public account and honors the administrator switch', async () => {
+  const saved = await app.inject({ method: 'PUT', url: '/api/hutuo-config', headers: adminHeaders, payload: { ...gateway, enabled: true } });
+  expect(saved.statusCode).toBe(200);
+  expect(saved.json()).toMatchObject({ gatewayConfigured: true, configured: false });
+  expect((await app.inject({ url: '/api/hutuo-config', headers: ownerHeaders })).statusCode).toBe(403);
+  for (const method of ['GET', 'PUT', 'DELETE'] as const) {
+    expect((await app.inject({ method, url: accountUrl })).statusCode).toBe(401);
+  }
+  const binding = await getBinding();
+  expect(binding.json()).toEqual({ gatewayConfigured: true, enabled: true, bound: false, usingSharedFallback: false, username: null, passwordSet: false, nickname: null, lastTestAt: null, lastTestStatus: null, lastTestMessage: null, updatedAt: null });
+  expectPrivateResponse(binding.body);
+  const health = await app.inject({ url: '/api/health', headers: ownerHeaders });
+  expect(health.json()).toMatchObject({ hutuoConfigured: false, hutuoEnabled: true });
+  expectPrivateResponse(health.body);
+  const missing = await searchPool();
+  expect(missing.statusCode).toBe(400);
+  expect(missing.json().error).toBe('请先在「互拓账号」绑定您的互拓账号和密码');
+  await saveHutuoConfig(configPath, { enabled: false });
+  mockAccounts({ 'first-person': personalPassword });
+  const bound = await putBinding({ username: 'first-person', password: personalPassword });
+  expect(bound.statusCode).toBe(200);
+  expect(bound.json().binding).toMatchObject({ bound: true, enabled: false });
+  const disabled = await searchPool();
+  expect(disabled.statusCode).toBe(400);
+  expect(disabled.json().error).toBe('互拓 ERP 对接尚未启用');
+  await saveHutuoConfig(configPath, { enabled: true });
+  expect((await app.inject({ url: '/api/health', headers: ownerHeaders })).json().hutuoConfigured).toBe(true);
+  expect((await app.inject({ url: '/api/health', headers: adminHeaders })).json().hutuoConfigured).toBe(false);
+  expect((await searchPool()).json().list[0].productName).toBe('first-person');
+});
+
+test('isolates personal accounts, preserves the admin config, and restores fallback when unbound', async () => {
+  await saveTestConfig({ ...gateway, username: 'fixture-shared' });
+  const originalConfig = readFileSync(configPath, 'utf8');
+  const other = createUser(db, { username: 'another-operator', displayName: 'Another operator', password: 'fixture-workbench-password' });
+  const otherHeaders = headers(loginUser(db, other.username, 'fixture-workbench-password').token);
+  const poolTokens = mockAccounts({ 'fixture-shared': testPassword, 'first-person': personalPassword, 'second-person': secondPassword });
+  async function expectPoolUser(username: string, requestHeaders = ownerHeaders) {
+    const response = await searchPool(requestHeaders);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().list[0].productName).toBe(username);
+    expectPrivateResponse(response.body);
+    return poolTokens.at(-1);
+  }
+  const fallback = await getBinding();
+  expect(fallback.json()).toMatchObject({ bound: false, usingSharedFallback: true, username: null });
+  expect(fallback.body).not.toContain('fixture-shared');
+  const sharedToken = await expectPoolUser('fixture-shared');
+  expect(await expectPoolUser('fixture-shared', otherHeaders)).toBe(sharedToken);
+  const [bound, otherBound] = await Promise.all([
+    putBinding({ username: ' first-person ', password: personalPassword }),
+    putBinding({ username: 'second-person', password: secondPassword }, otherHeaders),
+  ]);
+  expect(bound.statusCode).toBe(200);
+  expect(otherBound.statusCode).toBe(200);
+  expect(bound.json()).toMatchObject({ binding: { bound: true, usingSharedFallback: false, username: 'first-person', lastTestStatus: 'ok', nickname: 'first-person-nickname' }, testResult: { ok: true, permissions: { draftCreate: true, poolQuery: true, crawlerQuery: true } } });
+  expectPrivateResponse(bound.body);
+  const encrypted = () => db.prepare('SELECT password_enc FROM user_hutuo_bindings WHERE user_id=?').get(ownerId)?.password_enc;
+  const originalCiphertext = encrypted();
+  expect(originalCiphertext).toMatch(/^v1:[a-f0-9]{24}:[a-f0-9]{32}:[a-f0-9]+$/);
+  expect(originalCiphertext).not.toContain(personalPassword);
+  expect(existsSync(path.join(root, '.hutuo-binding.key'))).toBe(true);
+  const firstToken = await expectPoolUser('first-person');
+  const otherToken = await expectPoolUser('second-person', otherHeaders);
+  expect(new Set([sharedToken, firstToken, otherToken]).size).toBe(3);
+  const suppliers = await app.inject({ url: '/api/hutuo/suppliers?name=fixture', headers: ownerHeaders });
+  expect(suppliers.statusCode).toBe(200);
+  expectPrivateResponse(suppliers.body);
+  expect((await putBinding({ username: 'first-person', userId: other.id })).statusCode).toBe(400);
+  expect((await putBinding({ username: 'second-person' })).statusCode).toBe(400);
+  const rejected = await putBinding({ username: 'first-person', password: 'fixture-wrong-password' });
+  expect(rejected.statusCode).toBe(400);
+  expectPrivateResponse(rejected.body, 'fixture-wrong-password');
+  expect(encrypted()).toBe(originalCiphertext);
+  expect(await expectPoolUser('first-person')).toBe(firstToken);
+  expect((await putBinding({ username: 'first-person' })).statusCode).toBe(200);
+  const unbound = await app.inject({ method: 'DELETE', url: accountUrl, headers: ownerHeaders });
+  expect(unbound.json().binding).toMatchObject({ bound: false, username: null, usingSharedFallback: true });
+  expect(await expectPoolUser('fixture-shared')).toBe(sharedToken);
+  expect(await expectPoolUser('second-person', otherHeaders)).toBe(otherToken);
+  expect(readFileSync(configPath, 'utf8')).toBe(originalConfig);
+});
+
+
+test('isolates identical personal credentials and fails closed if a binding cannot be decrypted', async () => {
+  vi.stubEnv('HUTUO_BINDING_SECRET', 'test-environment-key');
+  await saveTestConfig({ ...gateway, username: 'fixture-shared' });
+  const poolTokens = mockAccounts({ 'fixture-shared': testPassword, 'first-person': personalPassword });
+  const payload = { username: 'first-person', password: personalPassword, testFirst: false };
+  const bound = await putBinding(payload);
+  expect(bound.statusCode).toBe(200);
+  expect(bound.json()).toMatchObject({ binding: { bound: true, lastTestStatus: null }, testResult: null });
+  expect((await putBinding(payload, adminHeaders)).statusCode).toBe(200);
+  expect(existsSync(path.join(root, '.hutuo-binding.key'))).toBe(false);
+  expect(poolTokens).toHaveLength(0);
+  const [ownerPool, adminPool] = await Promise.all([searchPool(), searchPool(adminHeaders)]);
+  expect(ownerPool.statusCode).toBe(200);
+  expect(adminPool.statusCode).toBe(200);
+  expect(new Set(poolTokens).size).toBe(2);
+
+  db.prepare('UPDATE user_hutuo_bindings SET password_enc=? WHERE user_id=?').run('v1:invalid', ownerId);
+  expect((await getBinding()).json()).toMatchObject({ bound: true, usingSharedFallback: false });
+  expect((await searchPool()).statusCode).toBe(400);
+  expect(poolTokens).toHaveLength(2);
+  expect((await app.inject({ url: '/api/health', headers: ownerHeaders })).json().hutuoConfigured).toBe(false);
+  expect((await app.inject({ url: '/api/health', headers: adminHeaders })).json().hutuoConfigured).toBe(true);
+  expect((await putBinding(payload)).statusCode).toBe(200);
+  expect((await searchPool()).statusCode).toBe(200);
+  vi.stubGlobal('fetch', vi.fn(async () => json({ code: 401, msg: 'expired' }, 401)));
+  const upstreamExpired = await searchPool();
+  expect(upstreamExpired.statusCode).toBe(400);
+  expect(upstreamExpired.json().error).toContain('重新绑定');
+  expect((await app.inject({ url: '/api/auth/me', headers: ownerHeaders })).statusCode).toBe(200);
+});
+
+test('lets the administrator remove the public fallback and retain the gateway', async () => {
+  await saveTestConfig(gateway);
+  const response = await app.inject({ method: 'PUT', url: '/api/hutuo-config', headers: adminHeaders, payload: { username: '', password: '' } });
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toMatchObject({ configured: false, gatewayConfigured: true, username: null, passwordSet: false });
+  expect((await getBinding()).json()).toMatchObject({ bound: false, usingSharedFallback: false, gatewayConfigured: true });
 });

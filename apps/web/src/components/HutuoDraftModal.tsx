@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ExternalLink, Plus, RefreshCw, Search, X } from "lucide-react";
 import { api, type HutuoCategoryControls, type HutuoCrawlerDetail, type HutuoDictionaryEntry, type HutuoMetadata, type HutuoSupplier, type SelectionItem } from "../api/client";
+import HutuoAccountModal, { HutuoAccountStatus, useHutuoAccountStatus } from "./HutuoAccountModal";
 import { sanitizeHutuoArticleNo } from "../utils/hutuoHelpers";
 
 type Props = { item: SelectionItem; open: boolean; onClose: () => void; onPushed?: () => void };
@@ -37,6 +38,9 @@ export default function HutuoDraftModal({ open, ...props }: Props) {
 }
 
 function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
+  const { binding, setBinding, unavailable } = useHutuoAccountStatus();
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [accountRevision, setAccountRevision] = useState(0);
   const [metadata, setMetadata] = useState<HutuoMetadata | null>(null);
   const [category, setCategory] = useState("");
   const [controls, setControls] = useState<HutuoCategoryControls | null>(null);
@@ -96,6 +100,8 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setMetadata(null);
+    setError("");
     void api.hutuoMetadata().then(value => {
       if (!active) return;
       setMetadata(value);
@@ -104,29 +110,33 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
       setPallets(value.defaults.pallet ? [value.defaults.pallet] : []);
       setIndustry(value.defaults.industry || "男装");
       const matching = value.categories.find(row => (row.categoryName ?? row.name) === item.category);
-      if (matching) setCategory(matching.categoryName ?? matching.name ?? "");
+      setCategory(current => value.categories.some(row => row.name === current) ? current : matching?.name ?? "");
     }).catch(cause => { if (active) setError(cause instanceof Error ? cause.message : "互拓字典加载失败"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [item.category]);
+  }, [item.category, accountRevision]);
 
   useEffect(() => {
     if (!category) { setControls(null); return; }
     let active = true;
     setControlError("");
+    setControls(null);
     void api.hutuoCategoryControls(category).then(value => { if (active) setControls(value); })
       .catch(cause => { if (active) { setControls(null); setControlError(cause instanceof Error ? cause.message : "类别属性加载失败"); } });
     return () => { active = false; };
-  }, [category]);
+  }, [category, accountRevision]);
 
   useEffect(() => {
     const query = supplierQuery.trim();
+    setSupplierBusy(false);
     if (!query || supplierName === query) { setSupplierOptions([]); return; }
+    let active = true;
     const timer = setTimeout(() => {
       setSupplierBusy(true);
-      void api.hutuoSuppliers(query).then(setSupplierOptions).catch(() => setSupplierOptions([])).finally(() => setSupplierBusy(false));
+      void api.hutuoSuppliers(query).then(rows => { if (active) setSupplierOptions(rows); })
+        .catch(() => { if (active) setSupplierOptions([]); }).finally(() => { if (active) setSupplierBusy(false); });
     }, 250);
-    return () => clearTimeout(timer);
+    return () => { active = false; clearTimeout(timer); };
   }, [supplierQuery, supplierName]);
 
   function updateColor(index: number, key: keyof ColorRow, value: string) {
@@ -274,10 +284,11 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
     return <label key={dictType}>{label}{options.length ? <select className="input" value={value} onChange={event => onChange(event.target.value)}><option value="">请选择</option>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select> : <input className="input" value={value} onChange={event => onChange(event.target.value)} />}</label>;
   }
 
-  return <dialog ref={dialog} className="hutuo-draft-dialog" aria-labelledby={headingId} onCancel={event => { event.preventDefault(); if (!busy && !polling) onClose(); }}>
+  return <><dialog ref={dialog} className="hutuo-draft-dialog" aria-labelledby={headingId} onCancel={event => { event.preventDefault(); if (!busy && !polling) onClose(); }}>
     <form className="hutuo-draft-form" onSubmit={submit}>
       <header className="hutuo-draft-header"><div><span className="eyebrow">互拓 ERP</span><h2 id={headingId}>推送到互拓草稿箱</h2></div><button className="icon-button" type="button" aria-label="关闭" disabled={busy || polling} onClick={onClose}><X size={20} /></button></header>
       <div className="hutuo-draft-content">
+        <HutuoAccountStatus binding={binding} unavailable={unavailable} disabled={busy || polling} onOpen={() => setAccountOpen(true)} />
         {item.hutuoDraftId && <div className="inline-banner">已推互拓草稿箱（草稿 ID：{item.hutuoDraftId}），可修改资料重新推送</div>}
         <section className="hutuo-crawler-block"><div className="pdd-title-row"><strong>调用互拓爬商品</strong><div className="pdd-actions"><button className="button secondary" type="button" disabled={busy || polling || !item.productUrl} onClick={() => void startCrawler()}><Search size={15} />发起互拓抓取</button>{crawlerId && <button className="button secondary" type="button" disabled={busy || polling} onClick={() => void pollCrawler(crawlerId, true)}><RefreshCw size={15} />刷新抓取结果</button>}{polling && <button className="button ghost" type="button" onClick={() => { stopPoll.current = true; }}>停止</button>}</div></div><a className="hutuo-product-link" href={item.productUrl} target="_blank" rel="noreferrer">{item.productUrl}<ExternalLink size={13} /></a>{crawlerId && <span className="muted">抓取编号：{crawlerId}</span>}{crawlerMessage && <p className={crawlerWarning ? "warning hutuo-crawler-warning" : "success"} role="status">{crawlerMessage}</p>}</section>
         {loading ? <p className="loading">正在加载互拓类别与字典…</p> : <fieldset disabled={busy}>
@@ -313,5 +324,17 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
       </div>
       <footer className="hutuo-draft-footer"><span className="muted">成分占比 {totalMaterialRate}% · 已匹配颜色 {colorRows.filter(row => row.colorNo).length}/{colorRows.length}</span><div className="pdd-actions"><button className="button ghost" type="button" disabled={busy || polling} onClick={onClose}>关闭</button><button className="button primary" type="submit" disabled={busy || loading || polling}>{busy ? "正在提交…" : "推送互拓草稿箱"}</button></div></footer>
     </form>
-  </dialog>;
+  </dialog>
+  {accountOpen && <HutuoAccountModal initialBinding={binding ?? undefined} onClose={changed => {
+    setAccountOpen(false);
+    if (!changed) return;
+    setBinding(changed);
+    setSupplierOptions([]);
+    setSupplierBusy(false);
+    setSupplierName('');
+    setSupplierAb('');
+    setCrawlerMessage('');
+    setReceipt('');
+    setAccountRevision(value => value + 1);
+  }} />}</>;
 }

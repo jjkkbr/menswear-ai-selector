@@ -4,7 +4,7 @@ import { api, type HutuoConfigPayload } from "../api/client";
 import type { HutuoConfigPublic, HutuoTestResult } from "@menswear/shared";
 
 const defaults = {
-  apiBaseUrl: "http://121.37.6.118:88/prod-api/admin-api",
+  apiBaseUrl: "",
   tenantId: "1",
   clientId: "default",
   defaultCompany: "厦门",
@@ -91,22 +91,24 @@ export default function HutuoConfigPanel() {
   return <section className="panel hutuo-config-panel">
     <header className="panel-heading">
       <h3>互拓 ERP 系统对接</h3>
-      <span className={"badge " + (config?.configured ? "ready" : "")}>{config?.configured ? "已配置" : "未配置"}</span>
+      <span className={"badge " + (config?.gatewayConfigured ? "ready" : "")}>{config?.gatewayConfigured ? "网关已配置" : "网关未配置"}</span>
     </header>
+    <p className="muted">API 地址、租户 ID、Client ID 与 Secret 仅管理员可见。运营只需填写个人互拓账号密码即可联通。下方公共账号密码仅供未绑定的运营兜底，可留空。</p>
     <label className="checkbox-label"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />启用互拓 ERP 对接（爬虫、草稿箱、产品池）</label>
     <div className="hutuo-config-grid">
       <label>API 根地址<input className="input" value={apiBaseUrl} onChange={event => setApiBaseUrl(event.target.value)} /></label>
       <label>租户 ID<input className="input" value={tenantId} onChange={event => setTenantId(event.target.value)} /></label>
       <label>OAuth 客户端 ID<input className="input" value={clientId} onChange={event => setClientId(event.target.value)} /></label>
       <label>OAuth 客户端密钥<span className="secret-field"><input className="input" type={showSecret ? "text" : "password"} value={clientSecret} placeholder={config?.clientSecretHint || "输入客户端密钥"} onChange={event => setClientSecret(event.target.value)} /><button className="icon-button" type="button" aria-label={showSecret ? "隐藏客户端密钥" : "显示客户端密钥"} title={showSecret ? "隐藏" : "显示"} onClick={() => setShowSecret(value => !value)}>{showSecret ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></label>
-      <label>互拓登录账号<input className="input" autoComplete="off" value={username} onChange={event => setUsername(event.target.value)} /></label>
-      <label>互拓登录密码<span className="secret-field"><input className="input" type={showPassword ? "text" : "password"} autoComplete="new-password" value={password} placeholder={config?.passwordSet ? "已保存；留空表示不修改" : "输入互拓账号密码"} onChange={event => setPassword(event.target.value)} /><button className="icon-button" type="button" aria-label={showPassword ? "隐藏互拓密码" : "显示互拓密码"} title={showPassword ? "隐藏" : "显示"} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></label>
+      <label>公共兜底账号<input className="input" autoComplete="off" value={username} onChange={event => setUsername(event.target.value)} /></label>
+      <label>公共兜底密码<span className="secret-field"><input className="input" type={showPassword ? "text" : "password"} autoComplete="new-password" value={password} placeholder={config?.passwordSet && username.trim() === config.username ? "已保存，留空表示不修改" : "输入互拓账号密码"} onChange={event => setPassword(event.target.value)} /><button className="icon-button" type="button" aria-label={showPassword ? "隐藏互拓密码" : "显示互拓密码"} title={showPassword ? "隐藏" : "显示"} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></label>
       <label>默认公司<select className="input" value={defaultCompany} onChange={event => setDefaultCompany(event.target.value)}>{["厦门", "杭州", "杭州厦门", "广州", "广州厦门"].map(value => <option key={value}>{value}</option>)}</select></label>
       <label>默认仓库代码<input className="input" value={defaultStoreHouse} onChange={event => setDefaultStoreHouse(event.target.value)} /></label>
       <label>默认货盘<input className="input" value={defaultPallet} onChange={event => setDefaultPallet(event.target.value)} /></label>
       <label>默认行业<input className="input" value={defaultIndustry} onChange={event => setDefaultIndustry(event.target.value)} /></label>
     </div>
     <div className="hutuo-config-status">
+      <span>公共兜底账号：{config?.configured ? "已配置" : "未配置"}</span>
       <span>配置来源：{config ? sourceLabels[config.source] : "加载中"}</span>
       <span>上次测试：{config?.lastTestAt ? new Date(config.lastTestAt).toLocaleString() : "暂无"}</span>
       {config?.lastTestMessage && !message && <span>上次测试结果：{config.lastTestMessage}</span>}
@@ -117,7 +119,7 @@ export default function HutuoConfigPanel() {
     <div className="row hutuo-config-actions">
       <button className="button secondary" type="button" disabled={busy} onClick={() => void testConnection()}>{busy ? "处理中…" : "测试连通性"}</button>
       <button className="button primary" type="button" disabled={busy} onClick={() => void save()}>保存互拓配置</button>
-      <button className="button danger" type="button" disabled={busy || !config?.configured} onClick={() => void clearCredentials()}>清除已保存凭据</button>
+      <button className="button danger" type="button" disabled={busy || !config?.gatewayConfigured} onClick={() => void clearCredentials()}>清除已保存凭据</button>
     </div>
   </section>;
 }

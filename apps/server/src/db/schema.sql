@@ -1,5 +1,16 @@
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,username TEXT UNIQUE NOT NULL,display_name TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'OPERATOR',password_hash TEXT NOT NULL,disabled INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS user_hutuo_bindings(
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  username TEXT NOT NULL,
+  password_enc TEXT NOT NULL,
+  nickname TEXT,
+  last_test_at TEXT,
+  last_test_status TEXT,
+  last_test_message TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS user_sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at TEXT NOT NULL,created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
 CREATE TABLE IF NOT EXISTS selection_items(id TEXT PRIMARY KEY,canonical_id TEXT UNIQUE NOT NULL,platform TEXT NOT NULL,platform_item_id TEXT,product_url TEXT NOT NULL,title TEXT NOT NULL,shop_name TEXT NOT NULL DEFAULT '',shop_url TEXT NOT NULL DEFAULT '',category TEXT NOT NULL DEFAULT '男装',source_price_yuan REAL,supply_price_yuan REAL,supply_url_1688 TEXT,pdd_competitor_price_yuan REAL,target_pdd_price_yuan REAL,image_url TEXT,cached_image_filename TEXT,seven_day_sales INTEGER NOT NULL DEFAULT 0,thirty_day_sales INTEGER NOT NULL DEFAULT 0,total_sales INTEGER NOT NULL DEFAULT 0,review_count INTEGER NOT NULL DEFAULT 0,review_freshness TEXT NOT NULL DEFAULT 'UNKNOWN',review_snippets_json TEXT NOT NULL DEFAULT '[]',menswear_tags_json TEXT NOT NULL DEFAULT '{}',pricing_json TEXT NOT NULL DEFAULT '{}',l1_result_json TEXT NOT NULL DEFAULT '{}',ai_report_json TEXT,ai_status TEXT NOT NULL DEFAULT 'PENDING',ai_error TEXT,overall_score INTEGER NOT NULL DEFAULT 0,recommendation_tier TEXT NOT NULL DEFAULT 'NEEDS_DATA',status TEXT NOT NULL DEFAULT 'NEW',notes TEXT NOT NULL DEFAULT '',discovered_at TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,owner_user_id TEXT NOT NULL DEFAULT 'admin-default',

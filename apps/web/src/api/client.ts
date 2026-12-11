@@ -4,8 +4,8 @@ export interface SourcingJob {id:string;brief:string;platform:string;targetCount
 export interface SourcingJobDetail {job:SourcingJob;items:SelectionItem[]}
 import type { AiReport, ItemInput, ItemPatch, SelectionItem as SharedSelectionItem, SelectionRulesConfig } from '@menswear/shared';
 export type { AiReport, SelectionRulesConfig };
-import type { HutuoConfigPublic, HutuoPoolProductDetail, HutuoPoolProductSummary, HutuoTestResult, PddDraftAssetMeta, PddDraftAssetRole, PddDraftColor, PddDraftRecord } from '@menswear/shared';
-export type { HutuoConfigPublic, HutuoPoolProductDetail, HutuoPoolProductSummary, HutuoTestResult } from '@menswear/shared';
+import type { HutuoConfigPublic, HutuoPoolProductDetail, HutuoPoolProductSummary, HutuoTestResult, HutuoUserBindingPublic, PddDraftAssetMeta, PddDraftAssetRole, PddDraftColor, PddDraftRecord } from '@menswear/shared';
+export type { HutuoConfigPublic, HutuoPoolProductDetail, HutuoPoolProductSummary, HutuoTestResult, HutuoUserBindingPublic } from '@menswear/shared';
 export type { PddDraftAssetMeta, PddDraftAssetRole, PddDraftColor, PddDraftRecord, PddDraftStatus } from '@menswear/shared';
 
 export interface PddDraftPayload {
@@ -105,6 +105,9 @@ export const api={
  hutuoConfig:()=>request<HutuoConfigPublic>('/api/hutuo-config'),
  saveHutuoConfig:(payload:HutuoConfigPayload)=>request<HutuoConfigPublic>('/api/hutuo-config',{method:'PUT',body:JSON.stringify(payload)}),
  testHutuoConfig:(payload?:HutuoConfigPayload)=>request<HutuoTestResult>('/api/hutuo-config/test',json(payload??{})),
+ myHutuoAccount:()=>request<HutuoUserBindingPublic>('/api/hutuo/my-account'),
+ saveMyHutuoAccount:(payload:{username:string;password?:string;testFirst?:boolean})=>request<{binding:HutuoUserBindingPublic;testResult:HutuoTestResult|null}>('/api/hutuo/my-account',{method:'PUT',body:JSON.stringify(payload)}),
+ deleteMyHutuoAccount:()=>request<{binding:HutuoUserBindingPublic}>('/api/hutuo/my-account',{method:'DELETE'}),
  hutuoMetadata:()=>request<HutuoMetadata>('/api/hutuo/metadata'),
  hutuoSuppliers:(name:string)=>request<HutuoSupplier[]>('/api/hutuo/suppliers?'+queryString({name})),
  hutuoColors:(colorName:string)=>request<HutuoColor[]>('/api/hutuo/colors?'+queryString({colorName})),

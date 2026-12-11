@@ -234,8 +234,9 @@ for(const action of ['claim','batch','pause','finish-collection','cancel'])app.p
            itemId: z.string().trim().min(1).max(100).optional(),
            localCachedCoverFilename: z.string().trim().max(255).optional(),
            idempotencyKey: z.string().max(200).optional(),
+           submissionTarget: z.enum(['auto', 'draft', 'pool']).optional(),
          }).passthrough().parse(req.body);
-         const { itemId, localCachedCoverFilename, idempotencyKey, ...payload } = input;
+         const { itemId, localCachedCoverFilename, idempotencyKey, submissionTarget, ...payload } = input;
          const linkedItem = itemId ? itemAccess(req, reply, itemId) : null;
          if (itemId && !linkedItem) return reply;
          const target = req.hutuoTarget!;
@@ -255,9 +256,15 @@ for(const action of ['claim','batch','pause','finish-collection','cancel'])app.p
            suitRows[0] = { ...(firstRow && typeof firstRow === 'object' ? firstRow : {}), mainPic: remoteUrl, suitPic: remoteUrl };
            payload.suitPicInfo = suitRows;
          }
-         const result = await hutuo.createHutuoProductDraft(target, payload, idempotencyKey);
+         const result = await hutuo.createHutuoProductDraft(target, payload, idempotencyKey, submissionTarget ?? 'auto');
          const pushedAt = new Date().toISOString();
-         if (itemId) db.prepare('UPDATE selection_items SET hutuo_draft_id=?,hutuo_pushed_at=?,updated_at=? WHERE id=?').run(result.draftId, pushedAt, pushedAt, itemId);
+         if (itemId && result.target === 'pool') {
+           db.prepare('UPDATE selection_items SET hutuo_product_id=?,hutuo_product_no=COALESCE(?,hutuo_product_no),hutuo_pushed_at=?,updated_at=? WHERE id=?')
+             .run(result.productId ?? 'SUBMITTED', result.productNo ?? null, pushedAt, pushedAt, itemId);
+         } else if (itemId) {
+           db.prepare('UPDATE selection_items SET hutuo_draft_id=?,hutuo_pushed_at=?,updated_at=? WHERE id=?')
+             .run(result.draftId, pushedAt, pushedAt, itemId);
+         }
          return reply.code(201).send({ ...result, ...(itemId ? { itemId, hutuoPushedAt: pushedAt } : {}) });
        } catch (error) { return businessError(reply, error); }
      });

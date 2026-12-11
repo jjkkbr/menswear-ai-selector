@@ -36,6 +36,7 @@ export interface HutuoUserBindingPublic {
 export interface HutuoTestResult {
   ok: boolean; status: number | null; message: string; nickname?: string | null; poolTotal?: number | null; draftTotal?: number | null;
   permissions?: { draftCreate: boolean; poolQuery: boolean; crawlerQuery: boolean };
+  draftBoxSupported?: boolean;
 }
 export interface HutuoPoolProductSummary {
   id: string; productNo: string; productName: string; articleNo: string; productType: string; productTypeName: string; supplierName: string;

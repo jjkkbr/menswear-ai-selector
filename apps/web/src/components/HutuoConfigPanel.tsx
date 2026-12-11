@@ -83,7 +83,7 @@ export default function HutuoConfigPanel() {
   }
 
   const permissionBadges = testResult?.permissions ? [
-    ["草稿箱写入", testResult.permissions.draftCreate],
+    [testResult.draftBoxSupported === false ? "产品池写入" : "草稿箱写入", testResult.permissions.draftCreate],
     ["产品池查询", testResult.permissions.poolQuery],
     ["商品爬虫", testResult.permissions.crawlerQuery],
   ] as const : [];
@@ -94,9 +94,9 @@ export default function HutuoConfigPanel() {
       <span className={"badge " + (config?.gatewayConfigured ? "ready" : "")}>{config?.gatewayConfigured ? "网关已配置" : "网关未配置"}</span>
     </header>
     <p className="muted">API 地址、租户 ID、Client ID 与 Secret 仅管理员可见。运营只需填写个人互拓账号密码即可联通。下方公共账号密码仅供未绑定的运营兜底，可留空。</p>
-    <label className="checkbox-label"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />启用互拓 ERP 对接（爬虫、草稿箱、产品池）</label>
+    <label className="checkbox-label"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />启用互拓 ERP 对接（爬虫、草稿箱/产品池）</label>
     <div className="hutuo-config-grid">
-      <label>API 根地址<input className="input" value={apiBaseUrl} onChange={event => setApiBaseUrl(event.target.value)} /></label>
+      <label>API 根地址<input className="input" placeholder="正式环境 http://8.148.144.131/prod-api/admin-api 或测试环境" value={apiBaseUrl} onChange={event => setApiBaseUrl(event.target.value)} /></label>
       <label>租户 ID<input className="input" value={tenantId} onChange={event => setTenantId(event.target.value)} /></label>
       <label>OAuth 客户端 ID<input className="input" value={clientId} onChange={event => setClientId(event.target.value)} /></label>
       <label>OAuth 客户端密钥<span className="secret-field"><input className="input" type={showSecret ? "text" : "password"} value={clientSecret} placeholder={config?.clientSecretHint || "输入客户端密钥"} onChange={event => setClientSecret(event.target.value)} /><button className="icon-button" type="button" aria-label={showSecret ? "隐藏客户端密钥" : "显示客户端密钥"} title={showSecret ? "隐藏" : "显示"} onClick={() => setShowSecret(value => !value)}>{showSecret ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></label>
@@ -113,7 +113,7 @@ export default function HutuoConfigPanel() {
       <span>上次测试：{config?.lastTestAt ? new Date(config.lastTestAt).toLocaleString() : "暂无"}</span>
       {config?.lastTestMessage && !message && <span>上次测试结果：{config.lastTestMessage}</span>}
       {message && <p className={message.includes("失败") || testResult?.ok === false ? "error" : "success"} role="status">{message}</p>}
-      {permissionBadges.length > 0 && <div className="hutuo-permissions" aria-label="互拓权限检查">{permissionBadges.map(([label, allowed]) => <span className={"badge " + (allowed ? "ready" : "failed")} key={label}>{label}：{allowed ? "已授权" : "未授权"}</span>)}</div>}
+      {(permissionBadges.length > 0 || testResult?.draftBoxSupported === false) && <div className="hutuo-permissions" aria-label="互拓权限检查">{permissionBadges.map(([label, allowed]) => <span className={"badge " + (allowed ? "ready" : "failed")} key={label}>{label}：{allowed ? "已授权" : "未授权"}</span>)}{testResult?.draftBoxSupported === false && <span className="badge ready">草稿箱：未部署（自动直推产品池待审核）</span>}</div>}
       {testResult?.permissions?.crawlerQuery === false && <p className="warning">需在互拓后台为该账号开通爬虫菜单权限</p>}
     </div>
     <div className="row hutuo-config-actions">

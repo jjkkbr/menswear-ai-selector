@@ -221,6 +221,64 @@ test('submits crawler links, returns parsed detail, and writes only a Hutuo draf
   expect(new SelectionRepo(db).get(itemId)).toMatchObject({ hutuoDraftId: '789', hutuoPushedAt: expect.any(String) });
 });
 
+test('treats an unsupported draft page as a successful connection with pool fallback', async () => {
+  await saveTestConfig();
+  installHutuoMock(url => {
+    if (url.pathname.endsWith('/system/auth/get-permission-info')) return json({ code: 0, data: { permissions: ['erp:pool-product:create', 'taobao:product-crawler:query'] } });
+    if (url.pathname.endsWith('/erp/product-draft/page')) return json({ code: 501, msg: '未实现' });
+    if (url.pathname.endsWith('/erp/pool-product/page')) return json({ code: 0, data: { list: [], total: 40245 } });
+    if (url.pathname.endsWith('/taobao/product-crawler/page')) return json({ code: 0, data: { list: [], total: 100 } });
+    return json({ code: 0, data: {} });
+  });
+  const result = await testHutuoConnection(configPath);
+  expect(result).toMatchObject({ ok: true, draftBoxSupported: false, draftTotal: null, poolTotal: 40245, permissions: { draftCreate: true, crawlerQuery: true } });
+  expect(result.message).toContain('直推产品池（待审核）');
+});
+
+test('auto submission falls back from an unsupported draft add and stores the pool product ID', async () => {
+  await saveTestConfig();
+  const calls = installHutuoMock(url => {
+    if (url.pathname.endsWith('/erp/product-draft/add')) return json({ code: 501, msg: '未实现' });
+    if (url.pathname.endsWith('/erp/product-addition/add')) return json({ code: 0, data: 99001 });
+    return json({ code: 0, data: {} });
+  });
+  const response = await app.inject({ method: 'POST', url: '/api/hutuo/drafts', headers: ownerHeaders, payload: {
+    ...productPayload, itemId, idempotencyKey: 'pool-' + randomUUID(),
+  } });
+  expect(response.statusCode).toBe(201);
+  expect(response.json()).toMatchObject({ target: 'pool', draftId: null, productId: '99001' });
+  const poolAdd = calls.find(call => call.url.pathname.endsWith('/erp/product-addition/add'))!;
+  expect(poolAdd.init.headers).not.toHaveProperty('Idempotency-Key');
+  expect(JSON.parse(String(poolAdd.init.body))).not.toHaveProperty('submissionTarget');
+  expect(new SelectionRepo(db).get(itemId)).toMatchObject({ hutuoProductId: '99001', hutuoPushedAt: expect.any(String) });
+});
+
+test('stores SUBMITTED when pool fallback succeeds without returning a product ID', async () => {
+  await saveTestConfig();
+  const calls = installHutuoMock(url => {
+    if (url.pathname.endsWith('/erp/product-draft/add')) return json({ code: 404, msg: '未实现' }, 404);
+    if (url.pathname.endsWith('/erp/product-addition/add')) return json({ code: 0, data: true });
+    return json({ code: 0, data: {} });
+  });
+  const response = await app.inject({ method: 'POST', url: '/api/hutuo/drafts', headers: ownerHeaders, payload: { ...productPayload, itemId } });
+  expect(response.statusCode).toBe(201);
+  expect(response.json()).toMatchObject({ target: 'pool', draftId: null, productId: null });
+  expect(calls.some(call => call.url.pathname.endsWith('/erp/product-addition/add'))).toBe(true);
+  expect(new SelectionRepo(db).get(itemId)?.hutuoProductId).toBe('SUBMITTED');
+});
+
+test('does not fall back to the pool for draft validation errors', async () => {
+  await saveTestConfig();
+  const calls = installHutuoMock(url => {
+    if (url.pathname.endsWith('/erp/product-draft/add')) return json({ code: 400, msg: '货号校验失败' });
+    if (url.pathname.endsWith('/erp/product-addition/add')) return json({ code: 0, data: 99001 });
+    return json({ code: 0, data: {} });
+  });
+  const response = await app.inject({ method: 'POST', url: '/api/hutuo/drafts', headers: ownerHeaders, payload: { ...productPayload, itemId } });
+  expect(response.statusCode).toBe(400);
+  expect(calls.some(call => call.url.pathname.endsWith('/erp/product-addition/add'))).toBe(false);
+});
+
 test('uploads a cached cover before draft creation and uses its remote URL in suit images', async () => {
   await saveTestConfig();
   const calls = installHutuoMock((url, init) => {

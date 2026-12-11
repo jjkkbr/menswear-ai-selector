@@ -27,10 +27,11 @@ export function HutuoDraftButton({ onClick }: { onClick: () => void }) {
   return <button type="button" className="button secondary hutuo-start-button" onClick={event => {
     event.stopPropagation();
     onClick();
-  }}><Send size={14} />推互拓草稿箱</button>;
+  }}><Send size={14} />推送互拓 ERP</button>;
 }
 
 export function HutuoDraftBadge({ item }: { item: SelectionItem }) {
-  if (!item.hutuoDraftId) return null;
-  return <span className="hutuo-draft-badge">互拓草稿 #{item.hutuoDraftId}</span>;
+  if (item.hutuoProductId) return <span className="hutuo-draft-badge">{item.hutuoProductId === 'SUBMITTED' ? '互拓产品池（待审核）' : '互拓产品池 #' + item.hutuoProductId}</span>;
+  if (item.hutuoDraftId) return <span className="hutuo-draft-badge">互拓草稿 #{item.hutuoDraftId}</span>;
+  return null;
 }

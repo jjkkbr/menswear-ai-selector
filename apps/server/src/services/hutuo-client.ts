@@ -23,6 +23,9 @@ export class HutuoApiError extends Error {
     super(message); this.name = 'HutuoApiError'; this.statusCode = statusCode; this.hutuoCode = hutuoCode;
   }
 }
+function isDraftBoxUnsupported(error: unknown) {
+  return error instanceof HutuoApiError && [501, 404].some(code => error.hutuoCode === code || error.statusCode === code);
+}
 const tokens = new Map<string, TokenState>();
 const renewals = new Map<string, Promise<TokenState>>();
 const TIMEOUT_MS = 15000;
@@ -322,18 +325,27 @@ export async function testHutuoConnectionWithConfig(chosen: HutuoRuntimeConfig, 
     }
     // A test always verifies the supplied password, even when a cached token is still valid.
     const token = await tokenRequest(chosen, 'password');
-    const [permission, drafts, pool] = await Promise.all([
+    const [permission, pool] = await Promise.all([
       requestWithConfig(chosen, configPath, 'GET', '/system/auth/get-permission-info', {}, false, token),
-      requestWithConfig(chosen, configPath, 'POST', '/erp/product-draft/page', { body: { pageNo: 1, pageSize: 1 } }, false, token),
       requestWithConfig(chosen, configPath, 'POST', '/erp/pool-product/page', { body: { pageNo: 1, pageSize: 1, productState: 'all' } }, false, token),
     ]);
+    let draftBoxSupported = true, draftTotal: number | null, draftMessage = '';
+    try {
+      const drafts = await requestWithConfig(chosen, configPath, 'POST', '/erp/product-draft/page', { body: { pageNo: 1, pageSize: 1 } }, false, token);
+      draftTotal = totalOf(drafts.body, listOf(drafts.body));
+    } catch (error) {
+      if (!isDraftBoxUnsupported(error)) throw error;
+      draftBoxSupported = false;
+      draftTotal = null;
+      draftMessage = '；当前环境未部署草稿箱，推品将自动直推产品池（待审核）';
+    }
     let crawlerQuery = true, crawlerMessage = '';
     try { await requestWithConfig(chosen, configPath, 'POST', '/taobao/product-crawler/page', { body: { pageNo: 1, pageSize: 1 } }, false, token); }
     catch (error) {
       if (!(error instanceof HutuoApiError) || (error.statusCode !== 403 && error.hutuoCode !== 403)) throw error;
       crawlerQuery = false; crawlerMessage = '；当前账号未开通商品爬虫查询权限';
     }
-    const permissionData = dataOf(permission), draftTotal = totalOf(drafts.body, listOf(drafts.body)), poolTotal = totalOf(pool.body, listOf(pool.body));
+    const permissionData = dataOf(permission), poolTotal = totalOf(pool.body, listOf(pool.body));
     const permissionSource = first(permissionData?.permissions, permissionData?.permissionList, permissionData?.authorities, permissionData);
     const permissions = {
       draftCreate: permissionFlag(permissionSource, ['draftCreate', 'productDraftAdd', 'draftAdd'], /erp:pool-product:create|product[-_. /]?draft.*(add|create)|draft.*(add|create)/i, false),
@@ -341,9 +353,9 @@ export async function testHutuoConnectionWithConfig(chosen: HutuoRuntimeConfig, 
       crawlerQuery: crawlerQuery && permissionFlag(permissionSource, ['crawlerQuery', 'productCrawlerQuery'], /product[-_. /]?crawler.*(page|query|list)/i, true),
     };
     result = {
-      ok: true, status: pool.status, message: '互拓连接成功' + crawlerMessage,
+      ok: true, status: pool.status, message: '互拓连接成功' + draftMessage + crawlerMessage,
       nickname: redactor(chosen, [token.accessToken, token.refreshToken])(text(first(permissionData?.nickname, permission.body.nickname))) || null,
-      poolTotal, draftTotal, permissions,
+      poolTotal, draftTotal, draftBoxSupported, permissions,
     };
   } catch (error) {
     const status = error instanceof HutuoApiError ? error.statusCode : null;
@@ -447,7 +459,7 @@ function pathSafeFilename(value: string) {
   const filename = value.replace(/[\\/\x00-\x1f\x7f]/g, '_').slice(0, 200);
   return filename && filename !== '.' && filename !== '..' ? filename : randomUUID() + '.bin';
 }
-export async function createHutuoProductDraft(target: HutuoTarget, payload: Record<string, unknown>, idempotencyKey?: string) {
+export async function createHutuoProductDraft(target: HutuoTarget, payload: Record<string, unknown>, idempotencyKey?: string, submissionTarget: 'auto' | 'draft' | 'pool' = 'auto') {
   const required = ['articleNo', 'productType', 'productTypeName', 'storeHouse', 'supplierName', 'supplierAb', 'pallet', 'company', 'sizeType', 'sizeCategory'];
   const missing = required.filter(key => payload[key] === undefined || payload[key] === null || payload[key] === '');
   if (!Array.isArray(payload.suitPicInfo) || payload.suitPicInfo.length === 0) missing.push('suitPicInfo');
@@ -457,12 +469,31 @@ export async function createHutuoProductDraft(target: HutuoTarget, payload: Reco
     const lengths = colorKeys.map(key => (payload[key] as unknown[]).length);
     if (lengths[0] === 0 || lengths.some(length => length !== lengths[0])) missing.push('颜色数组长度');
   }
-  if (missing.length) throw Object.assign(new Error('互拓草稿缺少必填字段或颜色数组不匹配：' + [...new Set(missing)].join(', ')), { statusCode: 400 });
+  if (missing.length) throw Object.assign(new Error('互拓提交缺少必填字段或颜色数组不匹配：' + [...new Set(missing)].join(', ')), { statusCode: 400 });
   if (idempotencyKey && (idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey))) throw Object.assign(new Error('Idempotency-Key 无效'), { statusCode: 400 });
-  const response = await request(target, 'POST', '/erp/product-draft/add', { body: payload, idempotencyKey });
-  const id = first(dataOf(response), (dataOf(response) as any)?.id, (dataOf(response) as any)?.draftId);
-  if (id === undefined || id === null || id === '') throw apiError(await resolveTarget(target).then(resolved => resolved.config), response.status, null, '互拓未返回草稿编号');
-  return { draftId: String(id) };
+  if (submissionTarget !== 'pool') {
+    try {
+      const response = await request(target, 'POST', '/erp/product-draft/add', { body: payload, idempotencyKey });
+      const data = dataOf(response);
+      const id = first(data, (data as any)?.id, (data as any)?.draftId);
+      if (id === undefined || id === null || id === '') throw apiError(await resolveTarget(target).then(resolved => resolved.config), response.status, null, '互拓未返回草稿编号');
+      return { target: 'draft' as const, draftId: String(id), productId: null as string | null, productNo: null as string | null };
+    } catch (error) {
+      if (submissionTarget !== 'auto' || !isDraftBoxUnsupported(error)) throw error;
+    }
+  }
+  const response = await request(target, 'POST', '/erp/product-addition/add', { body: payload });
+  const rawData = dataOf(response);
+  let productId: string | null = null, productNo: string | null = null;
+  if ((typeof rawData === 'string' && rawData.trim()) || (typeof rawData === 'number' && Number.isFinite(rawData))) {
+    productId = String(rawData).trim();
+  } else if (rawData && typeof rawData === 'object') {
+    productId = text(first((rawData as any).id, (rawData as any).productId, (rawData as any).productNo)) || null;
+    productNo = text((rawData as any).productNo) || null;
+  } else if (rawData === false) {
+    throw apiError((await resolveTarget(target)).config, response.status, null, '互拓产品池提交未成功');
+  }
+  return { target: 'pool' as const, draftId: null as string | null, productId, productNo };
 }
 export async function searchHutuoPoolProducts(target: HutuoTarget, query: {
   productNo?: string; productName?: string; articleNo?: string; categoryName?: string; supplier?: string;

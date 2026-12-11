@@ -208,17 +208,17 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
         if (detail.status === "READY") { prefillCrawler(detail); return; }
         if (detail.status === "FAILED" || detail.status === "NOT_FOUND") {
           setCrawlerWarning(true);
-          setCrawlerMessage("互拓抓取失败或暂未找到结果，你仍可直接补齐资料并推送互拓草稿箱");
+          setCrawlerMessage("互拓抓取失败或暂未找到结果，你仍可直接补齐资料并提交互拓 ERP");
           return;
         }
         if (attempt + 1 < attempts) await pause(2500);
       }
       setCrawlerWarning(true);
-      setCrawlerMessage("互拓抓取暂未就绪，你仍可直接补齐资料并推送互拓草稿箱");
+      setCrawlerMessage("互拓抓取暂未就绪，你仍可直接补齐资料并提交互拓 ERP");
     } catch (cause) {
       setCrawlerWarning(true);
       const reason = cause instanceof Error && cause.message.includes("403") ? "互拓爬虫暂未授权" : "互拓抓取未就绪";
-      setCrawlerMessage(reason + "，你仍可直接下方补齐资料并推送互拓草稿箱");
+      setCrawlerMessage(reason + "，你仍可直接下方补齐资料并提交互拓 ERP");
     } finally { setPolling(false); }
   }
 
@@ -232,7 +232,7 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
     } catch (cause) {
       setCrawlerWarning(true);
       const reason = cause instanceof Error && cause.message.includes("403") ? "互拓爬虫暂未授权" : "互拓抓取未就绪";
-      setCrawlerMessage(reason + "，你仍可直接下方补齐资料并推送互拓草稿箱");
+      setCrawlerMessage(reason + "，你仍可直接下方补齐资料并提交互拓 ERP");
     }
   }
 
@@ -273,9 +273,11 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
         idempotencyKey: crypto.randomUUID(),
       };
       const result = await api.createHutuoDraft(payload);
-      setReceipt("已提交至互拓草稿箱（草稿 ID：" + result.draftId + "），请通知内部人员在互拓草稿箱核对并转换到产品池");
+      setReceipt(result.target === "pool"
+        ? "已直接提交至互拓产品池（待审核" + (result.productId ? "，产品 ID：" + result.productId : "") + "），请通知内部人员在互拓「待审核产品」中审核"
+        : "已提交至互拓草稿箱（草稿 ID：" + result.draftId + "），请通知内部人员在互拓草稿箱核对并转换到产品池");
       onPushed?.();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "推送互拓草稿失败"); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "提交互拓 ERP 失败"); }
     finally { setBusy(false); }
   }
 
@@ -286,9 +288,11 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
 
   return <><dialog ref={dialog} className="hutuo-draft-dialog" aria-labelledby={headingId} onCancel={event => { event.preventDefault(); if (!busy && !polling) onClose(); }}>
     <form className="hutuo-draft-form" onSubmit={submit}>
-      <header className="hutuo-draft-header"><div><span className="eyebrow">互拓 ERP</span><h2 id={headingId}>推送到互拓草稿箱</h2></div><button className="icon-button" type="button" aria-label="关闭" disabled={busy || polling} onClick={onClose}><X size={20} /></button></header>
+      <header className="hutuo-draft-header"><div><span className="eyebrow">互拓 ERP</span><h2 id={headingId}>推送到互拓 ERP（草稿箱 / 产品池）</h2></div><button className="icon-button" type="button" aria-label="关闭" disabled={busy || polling} onClick={onClose}><X size={20} /></button></header>
       <div className="hutuo-draft-content">
         <HutuoAccountStatus binding={binding} unavailable={unavailable} disabled={busy || polling} onOpen={() => setAccountOpen(true)} />
+        <p className="muted">若当前互拓环境未部署草稿箱，系统将自动提交至产品池（待审核状态）</p>
+        {item.hutuoProductId && <div className="inline-banner">已推互拓产品池（待审核{item.hutuoProductId !== "SUBMITTED" ? "，ID：" + item.hutuoProductId : ""}），可修改资料重新推送</div>}
         {item.hutuoDraftId && <div className="inline-banner">已推互拓草稿箱（草稿 ID：{item.hutuoDraftId}），可修改资料重新推送</div>}
         <section className="hutuo-crawler-block"><div className="pdd-title-row"><strong>调用互拓爬商品</strong><div className="pdd-actions"><button className="button secondary" type="button" disabled={busy || polling || !item.productUrl} onClick={() => void startCrawler()}><Search size={15} />发起互拓抓取</button>{crawlerId && <button className="button secondary" type="button" disabled={busy || polling} onClick={() => void pollCrawler(crawlerId, true)}><RefreshCw size={15} />刷新抓取结果</button>}{polling && <button className="button ghost" type="button" onClick={() => { stopPoll.current = true; }}>停止</button>}</div></div><a className="hutuo-product-link" href={item.productUrl} target="_blank" rel="noreferrer">{item.productUrl}<ExternalLink size={13} /></a>{crawlerId && <span className="muted">抓取编号：{crawlerId}</span>}{crawlerMessage && <p className={crawlerWarning ? "warning hutuo-crawler-warning" : "success"} role="status">{crawlerMessage}</p>}</section>
         {loading ? <p className="loading">正在加载互拓类别与字典…</p> : <fieldset disabled={busy}>
@@ -318,11 +322,11 @@ function HutuoDraftForm({ item, onClose, onPushed }: Omit<Props, "open">) {
           <section className="hutuo-form-section"><h3>主图与详情图</h3><label>主图 URL（每行一条）<textarea className="input" rows={3} value={mainImages.join("\n")} onChange={event => setMainImages(imageUrls(event.target.value))} placeholder="抓取结果会自动带入，也可粘贴图片 URL" /></label><label>详情图 URL（每行一条）<textarea className="input" rows={3} value={detailImages.join("\n")} onChange={event => setDetailImages(imageUrls(event.target.value))} placeholder="可粘贴详情图 URL" /></label>{!mainImages.length && item.cachedImageFilename && <div className="muted">将使用工作台缓存主图：{item.cachedImageFilename}</div>}<div className="hutuo-image-preview">{[...mainImages, ...detailImages].slice(0, 12).map(url => <img key={url} src={url} alt="互拓商品素材预览" loading="lazy" />)}</div></section>
           <label className="hutuo-notes">备注<textarea className="input" rows={2} value={notes} onChange={event => setNotes(event.target.value)} /></label>
         </fieldset>}
-        {item.hutuoDraftId && <span className="hutuo-draft-badge">互拓草稿 #{item.hutuoDraftId}</span>}
+        {item.hutuoProductId ? <span className="hutuo-draft-badge">{item.hutuoProductId === "SUBMITTED" ? "互拓产品池（待审核）" : "互拓产品池 #" + item.hutuoProductId}</span> : item.hutuoDraftId && <span className="hutuo-draft-badge">互拓草稿 #{item.hutuoDraftId}</span>}
         {error && <p className="error" role="alert">{error}</p>}
         {receipt && <p className="success hutuo-receipt" role="status">{receipt}</p>}
       </div>
-      <footer className="hutuo-draft-footer"><span className="muted">成分占比 {totalMaterialRate}% · 已匹配颜色 {colorRows.filter(row => row.colorNo).length}/{colorRows.length}</span><div className="pdd-actions"><button className="button ghost" type="button" disabled={busy || polling} onClick={onClose}>关闭</button><button className="button primary" type="submit" disabled={busy || loading || polling}>{busy ? "正在提交…" : "推送互拓草稿箱"}</button></div></footer>
+      <footer className="hutuo-draft-footer"><span className="muted">成分占比 {totalMaterialRate}% · 已匹配颜色 {colorRows.filter(row => row.colorNo).length}/{colorRows.length}</span><div className="pdd-actions"><button className="button ghost" type="button" disabled={busy || polling} onClick={onClose}>关闭</button><button className="button primary" type="submit" disabled={busy || loading || polling}>{busy ? "正在提交…" : "提交到互拓 ERP"}</button></div></footer>
     </form>
   </dialog>
   {accountOpen && <HutuoAccountModal initialBinding={binding ?? undefined} onClose={changed => {

@@ -73,7 +73,7 @@ export default function HutuoAccountModal({ initialBinding, onClose }: Props) {
 
   function close() { if (!busy) onClose(changed.current); }
   const permissions = test?.permissions ? [
-    ['草稿箱写入', test.permissions.draftCreate], ['产品池查询', test.permissions.poolQuery], ['商品爬虫', test.permissions.crawlerQuery],
+    [test.draftBoxSupported === false ? '产品池写入' : '草稿箱写入', test.permissions.draftCreate], ['产品池查询', test.permissions.poolQuery], ['商品爬虫', test.permissions.crawlerQuery],
   ] as const : [];
 
   return <dialog ref={dialog} className="hutuo-account-dialog hutuo-draft-dialog" aria-labelledby={title}
@@ -96,8 +96,8 @@ export default function HutuoAccountModal({ initialBinding, onClose }: Props) {
         onClick={() => setVisible(value => !value)}>{visible ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></label>
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="success" role="status">{message}</p>}
-      {permissions.length > 0 && <div className="hutuo-permissions" aria-label="互拓权限检查">{permissions.map(([label, allowed]) =>
-        <span className={'badge ' + (allowed ? 'ready' : 'failed')} key={label}>{label}：{allowed ? '已授权' : '未授权'}</span>)}</div>}
+      {(permissions.length > 0 || test?.draftBoxSupported === false) && <div className="hutuo-permissions" aria-label="互拓权限检查">{permissions.map(([label, allowed]) =>
+        <span className={'badge ' + (allowed ? 'ready' : 'failed')} key={label}>{label}：{allowed ? '已授权' : '未授权'}</span>)}{test?.draftBoxSupported === false && <span className="badge ready">草稿箱：未部署（直推产品池待审核）</span>}</div>}
       <footer className="hutuo-account-actions">
         <button className="button danger" type="button" disabled={Boolean(busy) || !binding?.bound} onClick={() => void unbind()}>{busy === 'delete' ? '正在解除…' : '解除个人绑定'}</button>
         <button className="button secondary" type="button" disabled={Boolean(busy)} onClick={close}>关闭</button>
